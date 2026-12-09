@@ -1,0 +1,12 @@
+{
+  "name": "麻醉周检工作台",
+  "short_name": "麻醉周检",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#102a43",
+  "icons": [
+    {"src":"/icon.png","sizes":"512x512","type":"image/png","purpose":"any"}
+  ]
+}
