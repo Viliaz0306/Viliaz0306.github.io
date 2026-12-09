@@ -34,7 +34,7 @@
       <div class="actions"><button id="rotate" class="secondary">旋转照片</button><button id="detect" class="secondary">重新定位边框</button></div>
     </div>
     <div class="actions"><button id="recognize">识别药品数量</button><button id="manual" class="secondary">手动填写</button></div>
-    <p id="status" role="status" aria-live="polite">照片在本机处理。首次识别需联网下载模型，加载后可重复使用。</p>
+    <p id="status" role="status" aria-live="polite">照片在本机处理。首次识别需联网下载数字组件，之后可重复使用。</p>
   </section>
   <section id="review" class="card hidden">
     <h2>核对全部药品</h2>
@@ -52,7 +52,7 @@
     <p id="save-status" class="help" aria-live="polite"></p>
     <p id="download-result" role="status"></p>
   </section>
-  <footer>v2.1 · 药品行金额与补充金额合计，Word 展示数量前五</footer>
+  <footer>v2.2 · 快速识别数量，核对后生成 Word</footer>
 </main>
 <dialog id="zoom"><button id="close-zoom" class="secondary">关闭原图</button><img id="zoom-image" alt="当前药品行原图"></dialog>
 <script type="module" src="/assets/app.js"></script>
