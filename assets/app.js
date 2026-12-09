@@ -1,21 +1,18 @@
 import {
   CATALOG,
+  __commonJS,
+  __require,
+  __toESM,
   decimal,
   emptyRows,
   formatDecimal,
   identity,
-  parseOcr,
   quantityError,
   rankedRows,
   rowError,
   summary,
   unitPrice
-} from "./chunk-EQVMH7ST.js";
-import {
-  __commonJS,
-  __require,
-  __toESM
-} from "./chunk-75QCMCYK.js";
+} from "./chunk-UCBKYZOI.js";
 
 // node_modules/.pnpm/jszip@3.10.1/node_modules/jszip/dist/jszip.min.js
 var require_jszip_min = __commonJS({
@@ -2796,9 +2793,9 @@ $("recognize").onclick = async () => {
   try {
     const canvas = getTable();
     const result = await recognizeCanvas(canvas);
-    const parsed = { ...parseOcr(result.items, canvas.width, canvas.height), rows: result.quantityRows, aligned: result.aligned };
+    const parsed = { rows: result.quantityRows, aligned: result.aligned };
     rows = parsed.rows.map((row, index) => rows[index].source === "manual" ? { ...rows[index], band: row.band } : row);
-    $("review").dataset.ocr = JSON.stringify({ items: result.items, anchors: parsed.anchors, width: canvas.width, height: canvas.height, metrics: result.metrics });
+    $("review").dataset.ocr = JSON.stringify({ width: canvas.width, height: canvas.height, method: "grid-digits" });
     $("review").classList.remove("hidden");
     invalidateReview();
     renderRows();
