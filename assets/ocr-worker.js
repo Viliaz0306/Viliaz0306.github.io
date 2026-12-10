@@ -1885,7 +1885,7 @@ self.onmessage = async (event) => {
         self.postMessage({ type: "progress", id, channel: "scan", message: `\u5DF2\u626B\u63CF ${index + 1}/25 \u884C\uFF0C\u7528\u65F6 ${Math.round((performance.now() - started) / 1e3)} \u79D2` });
       }
     }
-    self.postMessage({ type: "result", id, result: { items: [], quantityRows: rows, aligned: true, elapsed: Math.round(performance.now() - started) } });
+    self.postMessage({ type: "result", id, result: { items: [], quantityRows: rows, quantityBounds: bounds, aligned: true, elapsed: Math.round(performance.now() - started) } });
   } catch (error) {
     self.postMessage({ type: "error", id, message: error.message || String(error) });
   }

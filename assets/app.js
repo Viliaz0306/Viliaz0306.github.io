@@ -2532,6 +2532,49 @@ function cropBand(canvas, band) {
   crop.getContext("2d").drawImage(canvas, 0, top, canvas.width, height, 0, 0, canvas.width, height);
   return crop;
 }
+function cropQuantityCell(canvas, band, leftRatio = 0.835) {
+  const left = Math.max(0, Math.round((leftRatio + 8e-3) * canvas.width));
+  const top = Math.max(0, Math.round(band[0] * canvas.height) + 3);
+  const bottom = Math.min(canvas.height, Math.round(band[1] * canvas.height) - 3);
+  const crop = document.createElement("canvas");
+  crop.width = Math.max(1, canvas.width - left - 3);
+  crop.height = Math.max(1, bottom - top);
+  crop.getContext("2d").drawImage(canvas, left, top, crop.width, crop.height, 0, 0, crop.width, crop.height);
+  return crop;
+}
+function photoQuality(canvas, points, cornersFound) {
+  const warnings = [];
+  if (!cornersFound) warnings.push("\u8868\u683C\u5916\u6846\u6216\u56DB\u89D2\u53EF\u80FD\u6CA1\u62CD\u5168\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u5E76\u6821\u6B63\u56DB\u89D2\u3002");
+  const xs = points.map((point) => point[0] * canvas.width);
+  const ys = points.map((point) => point[1] * canvas.height);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs))), x1 = Math.min(canvas.width, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(canvas.height, Math.ceil(Math.max(...ys)));
+  const width = x1 - x0, height = y1 - y0;
+  if (width < 850 || height < 1100) warnings.push("\u8868\u683C\u5728\u7167\u7247\u4E2D\u504F\u5C0F\uFF0C\u5EFA\u8BAE\u9760\u8FD1\u4E00\u4E9B\u91CD\u62CD\uFF0C\u8BA9\u6574\u5F20\u8868\u4ECD\u5B8C\u6574\u5165\u955C\u3002");
+  if (width < 30 || height < 30) return warnings;
+  const sample = document.createElement("canvas");
+  sample.width = 420;
+  sample.height = Math.max(420, Math.round(420 * height / width));
+  const ctx = sample.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(canvas, x0, y0, width, height, 0, 0, sample.width, sample.height);
+  const data = ctx.getImageData(0, 0, sample.width, sample.height).data;
+  const gray = (x, y) => {
+    const i = (y * sample.width + x) * 4;
+    return data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+  };
+  let edge = 0, bright = 0, dark = 0, count = 0;
+  for (let y = 4; y < sample.height - 4; y += 3) for (let x = 4; x < sample.width - 4; x += 3) {
+    const center = gray(x, y);
+    edge += Math.abs(4 * center - gray(x - 2, y) - gray(x + 2, y) - gray(x, y - 2) - gray(x, y + 2));
+    bright += Number(center > 250);
+    dark += Number(center < 120);
+    count++;
+  }
+  const sharpness = edge / count, brightShare = bright / count, inkShare = dark / count;
+  if (sharpness < 4 && width >= 850 && height >= 1100) warnings.push("\u7167\u7247\u53EF\u80FD\u6A21\u7CCA\uFF0C\u8BF7\u4FDD\u6301\u624B\u673A\u7A33\u5B9A\u5E76\u5BF9\u51C6\u8868\u683C\u91CD\u62CD\u3002");
+  if (brightShare > 0.72 && inkShare < 0.045) warnings.push("\u8868\u683C\u53EF\u80FD\u6709\u660E\u663E\u53CD\u5149\u6216\u66DD\u5149\u8FC7\u4EAE\uFF0C\u5EFA\u8BAE\u6362\u4E2A\u89D2\u5EA6\u91CD\u62CD\u3002");
+  return warnings;
+}
 
 // src/docx.js
 var import_jszip = __toESM(require_jszip_min(), 1);
@@ -2607,6 +2650,7 @@ var photoCanvas = null;
 var tableCanvas = null;
 var corners = [];
 var cornerReady = false;
+var quantityColumn = 0.835;
 var worker = null;
 var workerSequence = 0;
 var pendingWorker = null;
@@ -2622,6 +2666,13 @@ var escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": 
 function message(text, kind = "") {
   $("status").textContent = text;
   $("status").className = kind;
+}
+function showQuality() {
+  if (!photoCanvas || corners.length !== 4) return;
+  const hints = photoQuality(photoCanvas, corners, cornerReady);
+  $("quality-notice").textContent = hints.length ? `\u62CD\u7167\u63D0\u793A\uFF1A${hints.join(" ")}` : "\u7167\u7247\u8D28\u91CF\u521D\u68C0\u901A\u8FC7\uFF0C\u8BF7\u4ECD\u5BF9\u7167\u539F\u56FE\u6838\u5BF9\u6570\u91CF\u3002";
+  $("quality-notice").classList.remove("hidden");
+  $("quality-notice").classList.toggle("quality-warning", Boolean(hints.length));
 }
 function setBusy(value) {
   busy = value;
@@ -2722,7 +2773,9 @@ function renderCornerControls() {
       corners[index][dimension] = Number(input.value) / 1e3;
       cornerReady = true;
       tableCanvas = null;
+      quantityColumn = 0.835;
       drawCorners();
+      showQuality();
       invalidateReview();
       scheduleSave();
     };
@@ -2747,12 +2800,14 @@ $("corners").onpointermove = (event) => {
   corners[dragging] = [Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)), Math.max(0, Math.min(1, (event.clientY - box.top) / box.height))];
   cornerReady = true;
   tableCanvas = null;
+  quantityColumn = 0.835;
   drawCorners();
 };
 $("corners").onpointerup = $("corners").onpointercancel = () => {
   if (dragging < 0) return;
   dragging = -1;
   renderCornerControls();
+  showQuality();
   invalidateReview();
   scheduleSave();
 };
@@ -2761,6 +2816,7 @@ async function setPhoto(blob, reset = true) {
   photo = blob;
   photoCanvas = decoded;
   tableCanvas = null;
+  quantityColumn = 0.835;
   if (reset) {
     const detection = detectCorners(photoCanvas);
     corners = detection.points;
@@ -2770,8 +2826,10 @@ async function setPhoto(blob, reset = true) {
     invalidateReview();
   }
   $("photo-area").classList.remove("hidden");
+  if (reset) $("photo-area").open = true;
   drawCorners();
   renderCornerControls();
+  showQuality();
   renderRows();
   scheduleSave();
 }
@@ -2788,8 +2846,10 @@ $("detect").onclick = () => {
   corners = detection.points;
   cornerReady = detection.automatic;
   tableCanvas = null;
+  quantityColumn = 0.835;
   drawCorners();
   renderCornerControls();
+  showQuality();
   invalidateReview();
   scheduleSave();
   message(detection.automatic ? "\u5DF2\u91CD\u65B0\u5B9A\u4F4D\u5B8C\u6574\u8868\u683C\uFF0C\u8BF7\u68C0\u67E5\u56DB\u89D2\u3002" : "\u672A\u80FD\u53EF\u9760\u5B9A\u4F4D\u5916\u6846\uFF0C\u8BF7\u62D6\u52A8\u56DB\u89D2\u3002");
@@ -2890,6 +2950,7 @@ $("recognize").onclick = async () => {
       message(`${result.reason}\uFF0C\u8BF7\u6821\u6B63\u56DB\u89D2\u540E\u91CD\u8BD5\u3002`, "error");
       return;
     }
+    quantityColumn = result.quantityBounds?.left ? result.quantityBounds.left / canvas.width : 0.835;
     const parsed = { rows: result.quantityRows, aligned: result.aligned };
     rows = prepareRows(parsed.rows.map((row, index) => rows[index].source === "manual" ? { ...rows[index], band: row.band } : { ...row, unitPrice: rows[index].unitPrice, amountMode: rows[index].amountMode, amount: rows[index].amountMode === "manual" ? rows[index].amount : "" }));
     $("review").dataset.ocr = JSON.stringify({ width: canvas.width, height: canvas.height, method: "grid-digits" });
@@ -2899,6 +2960,7 @@ $("recognize").onclick = async () => {
     scheduleSave();
     const blanks = rows.filter((row) => row.source === "candidate").length;
     message(`\u8BC6\u522B\u5B8C\u6210\uFF0C\u7528\u65F6 ${(result.elapsed / 1e3).toFixed(1)} \u79D2\u3002\u5DF2\u5217\u51FA ${summary(rows).used.length} \u884C\u6570\u91CF${blanks ? `\uFF0C\u53E6\u6709 ${blanks} \u884C\u53EF\u80FD\u4E3A\u7A7A\u767D` : ""}\u3002\u8BF7\u5BF9\u7167\u539F\u56FE\u6838\u5BF9\u3002`, "success");
+    $("photo-area").open = false;
     $("review").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     message(`\u8BC6\u522B\u672A\u5B8C\u6210\u3002${error.message}\u3002\u53EF\u7EE7\u7EED\u624B\u52A8\u586B\u5199\u3002`, "error");
@@ -2919,25 +2981,45 @@ function renderSummary() {
   $("total").textContent = formatDecimal(computed.total);
   $("used-count").textContent = computed.used.length;
   $("pending-count").textContent = computed.pending ? `${computed.pending} \u884C\u5F85\u6838\u5BF9` : "\u5168\u90E8\u5DF2\u6838\u5BF9";
+  $("remaining").textContent = computed.pending ? `\u8FD8\u5269 ${computed.pending} \u884C\u5F85\u6838\u5BF9` : "\u836F\u54C1\u5DF2\u9010\u884C\u6838\u5BF9";
+  $("next-review").textContent = computed.pending ? "\u4E0B\u4E00\u6761" : "\u67E5\u770B\u5BFC\u51FA";
   $("top-five").innerHTML = computed.top.map((row) => `<li data-line="${row.line}">${escapeHtml(row.name)} ${escapeHtml(row.spec)}${row.confirmed ? "" : "\uFF08\u5F85\u6838\u5BF9\uFF09"}<br>\u6570\u91CF ${escapeHtml(row.quantity)}\uFF0C${decimal(row.amount) === null ? "\u603B\u4EF7\u5F85\u586B\u5199" : `\u603B\u4EF7 ${formatDecimal(decimal(row.amount))} \u5143`}</li>`).join("") || "<li>\u8BC6\u522B\u6216\u586B\u5199\u6570\u91CF\u540E\u663E\u793A\u6392\u540D\u3002</li>";
   $("total-label").textContent = computed.pending ? "\u5168\u90E8\u603B\u4EF7\u9884\u89C8\uFF08\u5F85\u6838\u5BF9\uFF09" : "\u5168\u90E8\u836F\u54C1\u603B\u4EF7";
   $("difference").textContent = `\u836F\u54C1\u884C\u91D1\u989D ${formatDecimal(computed.drugTotal)} \u5143 \uFF0B \u8865\u5145\u91D1\u989D ${formatDecimal(computed.extraTotal)} \u5143 \uFF1D ${formatDecimal(computed.total)} \u5143`;
+  $("final-total").textContent = `\u5168\u90E8\u603B\u4EF7 ${formatDecimal(computed.total)} \u5143${computed.pending ? "\uFF08\u5F85\u6838\u5BF9\uFF09" : ""}`;
+  $("final-ranking").textContent = computed.top.length ? `\u6570\u91CF\u524D\u4E94\uFF1A${computed.top.map((row) => `\u7B2C ${row.line} \u884C`).join("\u3001")}` : "\u6570\u91CF\u524D\u4E94\u5F85\u586B\u5199";
 }
 function needsReview(row) {
   return row.source === "candidate" || Boolean((row.quantity || row.amount) && !row.confirmed);
 }
+function scrollToReview(target) {
+  if (!target) return;
+  const progressHeight = $("review-progress").getBoundingClientRect().height;
+  const top = window.scrollY + target.getBoundingClientRect().top - progressHeight - 18;
+  window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+$("next-review").onclick = () => {
+  if (!$("review").classList.contains("hidden")) {
+    const next = [...$("rows").querySelectorAll("article[data-line]")].find((card) => needsReview(rows[Number(card.dataset.line) - 1]));
+    if (next) scrollToReview(next);
+    else if (rows.some(needsReview)) {
+      $("filter").value = "used";
+      renderRows();
+      scrollToReview([...$("rows").querySelectorAll("article[data-line]")].find((card) => needsReview(rows[Number(card.dataset.line) - 1])));
+    } else scrollToReview($("final-review"));
+  }
+};
 function advanceReview(card) {
   const cards = [...$("rows").querySelectorAll("article[data-line]")];
   const index = cards.indexOf(card);
   const ordered = [...cards.slice(index + 1), ...cards.slice(0, index)];
   const next = ordered.find((item) => needsReview(rows[Number(item.dataset.line) - 1]));
-  const previousY = window.scrollY;
   renderRows();
   requestAnimationFrame(() => {
-    window.scrollTo({ top: Math.min(previousY, Math.max(0, document.documentElement.scrollHeight - innerHeight)), behavior: "instant" });
     if (next) {
-      $("rows").querySelector(`article[data-line="${next.dataset.line}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollToReview($("rows").querySelector(`article[data-line="${next.dataset.line}"]`));
     } else if (!rows.some(needsReview)) {
+      scrollToReview($("final-review"));
       const toast = $("review-toast");
       toast.textContent = "\u5168\u90E8\u836F\u54C1\u5DF2\u6838\u5BF9\uFF0C\u8BF7\u68C0\u67E5\u603B\u989D\u5E76\u786E\u8BA4\u6CA1\u6709\u6F0F\u884C\u3002";
       toast.classList.remove("hidden");
@@ -2979,16 +3061,31 @@ function renderRows() {
       <p class="row-note"></p><div class="row-actions primary-actions"><button data-action="confirm">\u786E\u8BA4\u65E0\u8BEF</button><button data-action="blank" class="secondary">\u786E\u8BA4\u7A7A\u767D</button></div>`;
     if (photoCanvas) {
       const band = row.band || [Number(row.line) / 26, (Number(row.line) + 1) / 26];
-      const crop = cropBand(getTable(), band);
+      const table = getTable();
+      const crop = cropQuantityCell(table, band, quantityColumn);
+      const figure = document.createElement("div");
+      figure.className = "quantity-figure";
+      const label = document.createElement("span");
+      label.textContent = "\u539F\u56FE\u6570\u91CF\u683C \xB7 \u70B9\u5F00\u67E5\u770B\u6574\u884C";
       const img = document.createElement("img");
-      img.className = "row-preview";
-      img.alt = `\u7B2C${row.line}\u884C\u539F\u56FE\uFF0C\u70B9\u51FB\u653E\u5927`;
-      img.src = crop.toDataURL("image/jpeg", 0.88);
-      img.onclick = () => {
-        $("zoom-image").src = img.src;
+      img.className = "quantity-preview";
+      img.alt = `\u7B2C${row.line}\u884C\u6570\u91CF\u683C\uFF0C\u70B9\u51FB\u67E5\u770B\u6574\u884C\u539F\u56FE`;
+      img.src = crop.toDataURL("image/jpeg", 0.9);
+      const openRow = () => {
+        $("zoom-image").src = cropBand(table, band).toDataURL("image/jpeg", 0.9);
         $("zoom").showModal();
       };
-      card.insertBefore(img, card.querySelector(".main-fields"));
+      img.onclick = openRow;
+      img.tabIndex = 0;
+      img.setAttribute("role", "button");
+      img.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openRow();
+        }
+      };
+      figure.append(label, img);
+      card.insertBefore(figure, card.querySelector(".main-fields"));
     }
     for (const input of card.querySelectorAll("input")) input.oninput = () => {
       row[input.dataset.field] = input.value;
@@ -3151,6 +3248,7 @@ $("restore").onclick = async () => {
   $("reviewed").checked = draft.version >= 5 && Boolean(draft.reviewed);
   if (draft.photo) await setPhoto(draft.photo, false);
   cornerReady = corners.length === 4;
+  if (photoCanvas) showQuality();
   active = true;
   $("draft-banner").classList.add("hidden");
   $("review").classList.remove("hidden");

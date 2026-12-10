@@ -27,17 +27,20 @@
   <section class="card">
     <h2>检查表照片</h2>
     <div class="actions"><label class="button" for="photo">从相册选择<input id="photo" type="file" accept="image/*" hidden></label><label class="button secondary" for="camera">拍照<input id="camera" type="file" accept="image/*" capture="environment" hidden></label></div>
-    <div id="photo-area" class="hidden">
+    <p id="quality-notice" class="quality-notice hidden" role="status"></p>
+    <details id="photo-area" class="hidden" open>
+      <summary>查看原图／调整四角</summary>
       <p class="help">四个圆点应位于药品表格的外框四角，包含表头及第 25 行。可拖动校正。</p>
       <canvas id="corners" aria-label="调整药品表格四角"></canvas>
       <details><summary>精确调整四角</summary><div id="corner-controls" class="fields"></div></details>
       <div class="actions"><button id="rotate" class="secondary">旋转照片</button><button id="detect" class="secondary">重新定位边框</button></div>
-    </div>
+    </details>
     <div class="actions"><button id="recognize">识别药品数量</button><button id="cancel" class="secondary hidden">取消识别</button><button id="manual" class="secondary">手动填写</button></div>
     <p id="status" role="status" aria-live="polite">照片在本机处理。首次识别需联网下载数字组件，之后可重复使用。</p>
   </section>
   <section id="review" class="card hidden">
     <h2>核对全部药品</h2>
+    <div id="review-progress" class="review-progress"><strong id="remaining">还剩 0 行待核对</strong><button id="next-review" class="secondary" type="button">下一条</button></div>
     <div class="metrics"><div><span id="total-label">全部总价预览（待核对）</span><strong id="total">0.00</strong><small>元</small></div><div><span>有数量的药品</span><strong id="used-count">0</strong><small id="pending-count"></small></div></div>
     <p class="help">每行直接核对数量与总价，修改后点击“确认无误”；划痕或空行点击“确认空白”。</p>
     <p id="difference" class="help"></p>
@@ -46,13 +49,14 @@
     <div id="rows"></div>
     <div class="actions"><button id="add" class="secondary">补充药品</button></div>
     <section class="extras"><h3>补充金额</h3><p class="help">额外金额计入总额。药品数量决定前五排名。</p><div id="extras"></div><button id="add-extra" class="secondary">添加一笔金额</button></section>
+    <div id="final-review" class="final-review"><strong>导出前核对</strong><span id="final-total">全部总价 0.00 元</span><small id="final-ranking">数量前五待填写</small></div>
     <label class="check"><input type="checkbox" id="reviewed">我已对照原图核对全部药品，确认没有漏行</label>
     <p id="validation" class="help" aria-live="polite"></p>
     <div class="actions"><button id="download">生成 Word</button><button id="save" class="secondary">保存草稿</button></div>
     <p id="save-status" class="help" aria-live="polite"></p>
     <p id="download-result" role="status"></p>
   </section>
-  <footer>v2.6 · lyz2026.12.10</footer>
+  <footer>v2.7 · lyz2026.12.10</footer>
 </main>
 <div id="review-toast" class="review-toast hidden" role="status" aria-live="polite"></div>
 <dialog id="zoom"><button id="close-zoom" class="secondary">关闭原图</button><img id="zoom-image" alt="当前药品行原图"></dialog>
