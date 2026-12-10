@@ -13,7 +13,7 @@
 </head>
 <body>
 <main>
-  <header class="hero"><p>麻醉医学中心</p><h1>周检查表生成器</h1><p>识别数量，核对单价，自动计算，生成 Word。</p></header>
+  <header class="hero"><p>麻醉医学中心</p><h1>周检查表生成器</h1><p>识别数量，核对总价，生成 Word。</p></header>
   <div id="update-banner" class="notice hidden">新版已就绪。<button id="update">保存草稿并更新</button></div>
   <div id="draft-banner" class="notice hidden"><span id="draft-message">发现上次填写的草稿</span><button id="restore">恢复草稿</button><button id="clear-draft" class="text-button">清除草稿</button></div>
   <section class="card">
@@ -26,8 +26,6 @@
   </section>
   <section class="card">
     <h2>检查表照片</h2>
-    <div class="actions"><button id="preload" class="secondary">下载并加载模型</button><button id="verify" class="secondary">验证模型</button></div>
-    <p id="model-status" class="help" role="status" aria-live="polite">可先在 Wi-Fi 下加载模型，再选择照片。</p>
     <div class="actions"><label class="button" for="photo">从相册选择<input id="photo" type="file" accept="image/*" hidden></label><label class="button secondary" for="camera">拍照<input id="camera" type="file" accept="image/*" capture="environment" hidden></label></div>
     <div id="photo-area" class="hidden">
       <p class="help">四个圆点应位于药品表格的外框四角，包含表头及第 25 行。可拖动校正。</p>
@@ -40,14 +38,13 @@
   </section>
   <section id="review" class="card hidden">
     <h2>核对全部药品</h2>
-    <div class="metrics"><div><span>全部药品明细合计</span><strong id="total">0.00</strong><small>元</small></div><div><span>有数据的药品</span><strong id="used-count">0</strong><small id="pending-count"></small></div></div>
-    <p class="help">先逐行确认数量；有常用单价的药品自动计算行金额。单价和行金额都可以修改。</p>
+    <div class="metrics"><div><span id="total-label">全部总价预览（待核对）</span><strong id="total">0.00</strong><small>元</small></div><div><span>有数量的药品</span><strong id="used-count">0</strong><small id="pending-count"></small></div></div>
+    <p class="help">每行直接核对数量与总价，修改后点击“确认无误”；划痕或空行点击“确认空白”。</p>
     <p id="difference" class="help"></p>
-    <section id="suspect-section" class="suspects hidden"><h3>可能识别有误</h3><p class="help">这些笔迹暂不计入药品数量。请查看原图后填写数量，或确认空白。</p><div id="suspects"></div></section>
-    <details id="ranking" open><summary>已确认数量前五</summary><ol id="top-five"></ol></details>
+    <details id="ranking" open><summary>数量前五预览</summary><ol id="top-five"></ol></details>
     <div class="filter"><label for="filter">显示药品</label><select id="filter"><option value="used">有数据或待核对</option><option value="all">全部 25 行</option><option value="pending">待核对</option></select></div>
     <div id="rows"></div>
-    <div class="actions"><button id="add" class="secondary">补充药品</button><button id="undo" class="secondary" disabled>撤销删除</button></div>
+    <div class="actions"><button id="add" class="secondary">补充药品</button></div>
     <section class="extras"><h3>补充金额</h3><p class="help">额外金额计入总额。药品数量决定前五排名。</p><div id="extras"></div><button id="add-extra" class="secondary">添加一笔金额</button></section>
     <label class="check"><input type="checkbox" id="reviewed">我已对照原图核对全部药品，确认没有漏行</label>
     <p id="validation" class="help" aria-live="polite"></p>
@@ -55,7 +52,7 @@
     <p id="save-status" class="help" aria-live="polite"></p>
     <p id="download-result" role="status"></p>
   </section>
-  <footer>v2.4.1 · 逐行核对数量与单价</footer>
+  <footer>v2.5 · 核对数量与总价</footer>
 </main>
 <dialog id="zoom"><button id="close-zoom" class="secondary">关闭原图</button><img id="zoom-image" alt="当前药品行原图"></dialog>
 <script type="module" src="/assets/app.js"></script>

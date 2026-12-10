@@ -105,7 +105,7 @@ function quantityError(row) {
   return quantity === null || quantity <= 0n ? "\u8BF7\u586B\u5199\u5927\u4E8E\u96F6\u7684\u6570\u91CF" : "";
 }
 function rankedRows(rows) {
-  return rows.filter((row) => row.confirmed && decimal(row.quantity) > 0n).slice().sort((a, b) => {
+  return rows.filter((row) => row.source !== "candidate" && decimal(row.quantity) > 0n).slice().sort((a, b) => {
     const difference = decimal(b.quantity) - decimal(a.quantity);
     return difference === 0n ? Number(a.line) - Number(b.line) : difference > 0n ? 1 : -1;
   });
@@ -128,7 +128,7 @@ function summary(rows, extras = []) {
     drugTotal,
     extraTotal,
     total: drugTotal + extraTotal,
-    pending: rows.filter((row) => row.note || quantityError(row) || used.includes(row) && !row.confirmed).length
+    pending: rows.filter((row) => row.source === "candidate" || quantityError(row) || used.includes(row) && !row.confirmed).length
   };
 }
 function identity(department, start, end) {
