@@ -2604,6 +2604,7 @@ var cornerReady = false;
 var worker = null;
 var workerSequence = 0;
 var pendingWorker = null;
+var modelStarted = 0;
 var deleted = null;
 var saveTimer = null;
 var dbPromise = null;
@@ -2806,11 +2807,12 @@ function getTable() {
 }
 function modelProgress(detail) {
   const labels = { wasm: "\u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u7EC4\u4EF6\uFF08\u7EA6 11 MB\uFF09", model: "\u6B63\u5728\u8BFB\u53D6\u6570\u5B57\u6A21\u578B", initialize: "\u6B63\u5728\u521D\u59CB\u5316\u6A21\u578B", cache: "\u5DF2\u4ECE\u672C\u673A\u7F13\u5B58\u8BFB\u53D6\u7EC4\u4EF6" };
+  const elapsed = modelStarted ? `\uFF0C\u5DF2\u7528 ${((performance.now() - modelStarted) / 1e3).toFixed(1)} \u79D2` : "";
   if (detail.stage === "download") {
     const loaded = (detail.size / 1048576).toFixed(1);
     const total = detail.total ? ` / ${(detail.total / 1048576).toFixed(1)} MB` : " MB";
-    $("model-status").textContent = `\u6B63\u5728\u4E0B\u8F7D\u6A21\u578B\u7EC4\u4EF6\uFF1A${loaded}${total}`;
-  } else $("model-status").textContent = labels[detail.stage] || "\u6B63\u5728\u51C6\u5907\u6A21\u578B";
+    $("model-status").textContent = `\u6B63\u5728\u4E0B\u8F7D\u6A21\u578B\u7EC4\u4EF6\uFF1A${loaded}${total}${elapsed}`;
+  } else $("model-status").textContent = `${labels[detail.stage] || "\u6B63\u5728\u51C6\u5907\u6A21\u578B"}${elapsed}`;
 }
 function runWorker(action, canvas = null, single = null) {
   if (pendingWorker) return Promise.reject(new Error("\u6B63\u5728\u5904\u7406\u53E6\u4E00\u9879\u8BC6\u522B\uFF0C\u8BF7\u7A0D\u5019"));
@@ -2846,8 +2848,8 @@ function runWorker(action, canvas = null, single = null) {
       worker.terminate();
       worker = null;
       pendingWorker = null;
-      reject(new Error("\u7B49\u5F85\u8D85\u8FC7 90 \u79D2\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u6539\u7528\u624B\u52A8\u586B\u5199"));
-    }, 9e4);
+      reject(new Error("\u7B49\u5F85\u8D85\u8FC7 5 \u5206\u949F\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u6539\u7528\u624B\u52A8\u586B\u5199"));
+    }, 3e5);
     pendingWorker = { id, resolve, reject, timer };
     const payload = { id, action, single };
     if (pixels) Object.assign(payload, { pixels: pixels.data.buffer, width: canvas.width, height: canvas.height });
@@ -2868,6 +2870,7 @@ $("cancel").onclick = () => {
 for (const [button, action] of [["preload", "preload"], ["verify", "verify"]]) $(button).onclick = async () => {
   setBusy(true);
   const started = performance.now();
+  modelStarted = started;
   try {
     const result = await runWorker(action);
     $("model-status").textContent = `${action === "verify" ? "\u6A21\u578B\u9A8C\u8BC1\u901A\u8FC7\uFF0C\u53EF\u6B63\u5E38\u8BC6\u522B" : "\u6A21\u578B\u5DF2\u52A0\u8F7D"}\uFF0C\u7528\u65F6 ${((performance.now() - started) / 1e3).toFixed(1)} \u79D2\u3002`;
@@ -2887,6 +2890,7 @@ $("recognize").onclick = async () => {
     return;
   }
   setBusy(true);
+  modelStarted = performance.now();
   try {
     message("\u6B63\u5728\u6821\u6B63\u8868\u683C\u5916\u6846\u2026");
     const canvas = getTable();
@@ -3069,7 +3073,7 @@ function renderSuspects() {
     const card = document.createElement("article");
     card.className = "suspect";
     const options = CATALOG.map((_, index) => `<option value="${index + 1}" ${Number(row.line) === index + 1 ? "selected" : ""}>\u7B2C ${index + 1} \u884C</option>`).join("");
-    card.innerHTML = `<strong>\u7B2C ${row.line} \u884C\u9644\u8FD1\uFF0C\u7591\u4F3C\u201C${escapeHtml(row.candidate || "\u6570\u5B57")}\u201D</strong><div class="fields"><label>\u5BF9\u5E94\u884C\u53F7<select aria-label="\u7591\u4F3C\u7B2C${row.line}\u884C\u5BF9\u5E94\u884C\u53F7">${options}</select></label><label>\u786E\u8BA4\u6570\u91CF<input aria-label="\u7591\u4F3C\u7B2C${row.line}\u884C\u786E\u8BA4\u6570\u91CF" inputmode="numeric" placeholder="\u5BF9\u7167\u539F\u56FE\u586B\u5199"></label></div><div class="actions"><button data-action="accept">\u786E\u8BA4\u6570\u91CF</button><button class="secondary" data-action="blank">\u786E\u8BA4\u7A7A\u767D</button></div>`;
+    card.innerHTML = `<strong>\u7B2C ${row.line} \u884C\u9644\u8FD1\uFF0C\u7591\u4F3C\u201C${escapeHtml(row.candidate || "\u6570\u5B57")}\u201D${row.possibleBlank ? " \xB7 \u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5" : ""}</strong><div class="fields"><label>\u5BF9\u5E94\u884C\u53F7<select aria-label="\u7591\u4F3C\u7B2C${row.line}\u884C\u5BF9\u5E94\u884C\u53F7">${options}</select></label><label>\u786E\u8BA4\u6570\u91CF<input aria-label="\u7591\u4F3C\u7B2C${row.line}\u884C\u786E\u8BA4\u6570\u91CF" inputmode="numeric" placeholder="\u5BF9\u7167\u539F\u56FE\u586B\u5199"></label></div><div class="actions"><button data-action="accept">\u786E\u8BA4\u6570\u91CF</button><button class="secondary" data-action="blank">\u786E\u8BA4\u7A7A\u767D</button></div>`;
     if (photoCanvas && row.band) {
       const height = row.band[1] - row.band[0];
       const preview = cropBand(getTable(), [Math.max(0, row.band[0] - height * 0.12), Math.min(1, row.band[1] + height * 0.12)]);
