@@ -2617,6 +2617,7 @@ var draft = null;
 var saveQueue = Promise.resolve();
 var busy = false;
 var active = false;
+var reviewToastTimer = null;
 var escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 function message(text, kind = "") {
   $("status").textContent = text;
@@ -2917,10 +2918,33 @@ function renderSummary() {
   const computed = summary(rows, extras);
   $("total").textContent = formatDecimal(computed.total);
   $("used-count").textContent = computed.used.length;
-  $("pending-count").textContent = `${computed.pending} \u884C\u5F85\u6838\u5BF9`;
+  $("pending-count").textContent = computed.pending ? `${computed.pending} \u884C\u5F85\u6838\u5BF9` : "\u5168\u90E8\u5DF2\u6838\u5BF9";
   $("top-five").innerHTML = computed.top.map((row) => `<li data-line="${row.line}">${escapeHtml(row.name)} ${escapeHtml(row.spec)}${row.confirmed ? "" : "\uFF08\u5F85\u6838\u5BF9\uFF09"}<br>\u6570\u91CF ${escapeHtml(row.quantity)}\uFF0C${decimal(row.amount) === null ? "\u603B\u4EF7\u5F85\u586B\u5199" : `\u603B\u4EF7 ${formatDecimal(decimal(row.amount))} \u5143`}</li>`).join("") || "<li>\u8BC6\u522B\u6216\u586B\u5199\u6570\u91CF\u540E\u663E\u793A\u6392\u540D\u3002</li>";
   $("total-label").textContent = computed.pending ? "\u5168\u90E8\u603B\u4EF7\u9884\u89C8\uFF08\u5F85\u6838\u5BF9\uFF09" : "\u5168\u90E8\u836F\u54C1\u603B\u4EF7";
   $("difference").textContent = `\u836F\u54C1\u884C\u91D1\u989D ${formatDecimal(computed.drugTotal)} \u5143 \uFF0B \u8865\u5145\u91D1\u989D ${formatDecimal(computed.extraTotal)} \u5143 \uFF1D ${formatDecimal(computed.total)} \u5143`;
+}
+function needsReview(row) {
+  return row.source === "candidate" || Boolean((row.quantity || row.amount) && !row.confirmed);
+}
+function advanceReview(card) {
+  const cards = [...$("rows").querySelectorAll("article[data-line]")];
+  const index = cards.indexOf(card);
+  const ordered = [...cards.slice(index + 1), ...cards.slice(0, index)];
+  const next = ordered.find((item) => needsReview(rows[Number(item.dataset.line) - 1]));
+  const previousY = window.scrollY;
+  renderRows();
+  requestAnimationFrame(() => {
+    window.scrollTo({ top: Math.min(previousY, Math.max(0, document.documentElement.scrollHeight - innerHeight)), behavior: "instant" });
+    if (next) {
+      $("rows").querySelector(`article[data-line="${next.dataset.line}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (!rows.some(needsReview)) {
+      const toast = $("review-toast");
+      toast.textContent = "\u5168\u90E8\u836F\u54C1\u5DF2\u6838\u5BF9\uFF0C\u8BF7\u68C0\u67E5\u603B\u989D\u5E76\u786E\u8BA4\u6CA1\u6709\u6F0F\u884C\u3002";
+      toast.classList.remove("hidden");
+      clearTimeout(reviewToastTimer);
+      reviewToastTimer = setTimeout(() => toast.classList.add("hidden"), 4e3);
+    }
+  });
 }
 function renderRows() {
   const filter = $("filter").value;
@@ -3026,13 +3050,13 @@ function renderRows() {
       row.candidate = "";
       row.possibleBlank = false;
       row.note = "";
-      renderRows();
+      advanceReview(card);
       scheduleSave();
     };
     card.querySelector('[data-action="blank"]').onclick = () => {
       Object.assign(row, { quantity: "", amount: "", amountMode: "auto", source: "blank", candidate: "", possibleBlank: false, note: "", confirmed: true, forceVisible: false });
       invalidateReview();
-      renderRows();
+      advanceReview(card);
       scheduleSave();
     };
     card.querySelector('[data-action="reset-amount"]').onclick = () => {

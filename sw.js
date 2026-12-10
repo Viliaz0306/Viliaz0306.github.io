@@ -1,4 +1,4 @@
-const CACHE = 'anesthesia-app-bf7daf47578b';
+const CACHE = 'anesthesia-app-f470230bf8f4';
 const PRECACHE = ["/","/index.html","/style.css","/manifest.webmanifest","/icon.png","/assets/template.docx","/assets/app.js","/assets/chunk-VAD22ZRZ.js","/assets/ocr-worker.js","/assets/ort-wasm-simd-threaded.mjs"];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
