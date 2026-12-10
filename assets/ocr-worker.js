@@ -1790,8 +1790,9 @@ async function recognizeDigitCell(pixels, width, height, band, session = null, b
     predictions.push({ digit, confidence: probabilities[digit] / probabilities.reduce((a, b) => a + b, 0) });
   }
   const candidate = predictions.map((item) => item.digit).join("");
-  const uncertain = connected || candidate.length > 3 || candidate.startsWith("0") || components.some((item) => item.edge) || predictions.some((item) => item.confidence < 0.82);
-  const possibleBlank = components.every((item) => item.area < 120 && item.y0 < 4) || connected && components[0].y1 - components[0].y0 < segmentation.height * 0.78;
+  const loneStroke = components.length === 1 && !connected && candidate === "1" && (components[0].edge || components[0].area < segmentation.height * 2.2 || components[0].x1 - components[0].x0 < segmentation.height * 0.18 && components[0].y1 - components[0].y0 < segmentation.height * 0.78);
+  const uncertain = connected || candidate.length > 3 || candidate.startsWith("0") || loneStroke || components.some((item) => item.edge) || predictions.some((item) => item.confidence < 0.82);
+  const possibleBlank = components.every((item) => item.area < 120 && item.y0 < 4) || connected && components[0].y1 - components[0].y0 < segmentation.height * 0.78 || loneStroke;
   return uncertain ? { quantity: "", candidate, source: "candidate", possibleBlank, note: possibleBlank ? "\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u786E\u8BA4" : "\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u5E76\u586B\u5199\u6570\u91CF", digitConfidence: predictions.map((item) => item.confidence) } : { quantity: candidate, source: "ocr", note: "", digitConfidence: predictions.map((item) => item.confidence) };
 }
 

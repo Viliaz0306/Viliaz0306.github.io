@@ -2657,11 +2657,13 @@ var pendingWorker = null;
 var modelStarted = 0;
 var saveTimer = null;
 var dbPromise = null;
-var draft = null;
+var currentDraftId = null;
+var draftList = [];
 var saveQueue = Promise.resolve();
 var busy = false;
 var active = false;
 var reviewToastTimer = null;
+var expandedRows = /* @__PURE__ */ new Set();
 var escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 function message(text, kind = "") {
   $("status").textContent = text;
@@ -2694,29 +2696,101 @@ function database() {
   });
   return dbPromise;
 }
-async function readDraft() {
+async function readDraft(key) {
   const db = await database();
   return new Promise((resolve, reject) => {
-    const request = db.transaction("drafts").objectStore("drafts").get("current");
+    const request = db.transaction("drafts").objectStore("drafts").get(key);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
+async function listDrafts() {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const result = [];
+    const request = db.transaction("drafts").objectStore("drafts").openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) {
+        resolve(result.sort((a, b) => b.savedAt - a.savedAt));
+        return;
+      }
+      const value = cursor.value;
+      if ((cursor.key === "current" || String(cursor.key).startsWith("draft:")) && [2, 3, 4, 5, 6].includes(value?.version)) {
+        result.push({ key: cursor.key, dept: value.dept || "", start: value.start || "", end: value.end || "", savedAt: value.savedAt || 0 });
+      }
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+function draftLabel(item) {
+  const period = item.start && item.end ? `${item.start} \u81F3 ${item.end}` : "\u65E5\u671F\u5F85\u586B\u5199";
+  return `${item.dept?.trim() || "\u79D1\u5BA4\u5F85\u586B\u5199"} \xB7 ${period}`;
+}
+function renderDraftLibrary() {
+  draftList.sort((a, b) => b.savedAt - a.savedAt);
+  $("draft-banner").classList.toggle("hidden", !draftList.length);
+  if (!draftList.length) return;
+  $("draft-message").textContent = `\u672C\u673A\u4FDD\u5B58\u4E86 ${draftList.length} \u4EFD\u8349\u7A3F`;
+  $("draft-library-title").textContent = `\u67E5\u770B\u5168\u90E8\u8349\u7A3F\uFF08${draftList.length}\uFF09`;
+  $("draft-list").replaceChildren();
+  for (const item of draftList) {
+    const row = document.createElement("div");
+    row.className = "draft-item";
+    const title = document.createElement("div");
+    title.innerHTML = `<strong>${escapeHtml(draftLabel(item))}</strong><small>${new Date(item.savedAt).toLocaleString("zh-CN")} \u4FDD\u5B58${item.key === currentDraftId ? " \xB7 \u6B63\u5728\u7F16\u8F91" : ""}</small>`;
+    const actions = document.createElement("div");
+    actions.className = "draft-actions";
+    const restore = document.createElement("button");
+    restore.textContent = "\u6062\u590D";
+    restore.className = "secondary";
+    restore.onclick = () => restoreDraft(item.key).catch((error) => message(`\u6062\u590D\u8349\u7A3F\u5931\u8D25\uFF1A${error.message}`, "error"));
+    actions.append(restore);
+    if (item.key !== currentDraftId) {
+      const remove = document.createElement("button");
+      remove.textContent = "\u5220\u9664";
+      remove.className = "text-button";
+      remove.onclick = async () => {
+        if (!confirm(`\u786E\u5B9A\u5220\u9664\u201C${draftLabel(item)}\u201D\u8FD9\u4EFD\u672C\u673A\u8349\u7A3F\u5417\uFF1F`)) return;
+        await saveQueue.catch(() => {
+        });
+        const db = await database();
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction("drafts", "readwrite");
+          transaction.objectStore("drafts").delete(item.key);
+          transaction.oncomplete = resolve;
+          transaction.onerror = () => reject(transaction.error);
+        });
+        draftList = draftList.filter((value) => value.key !== item.key);
+        renderDraftLibrary();
+      };
+      actions.append(remove);
+    }
+    row.append(title, actions);
+    $("draft-list").append(row);
+  }
+}
 function saveDraft() {
   if (!active) return Promise.resolve();
   clearTimeout(saveTimer);
-  const snapshot = structuredClone({ version: 5, rows, extras, photo, corners, dept: $("dept").value, start: $("start").value, end: $("end").value, reviewed: $("reviewed").checked, savedAt: Date.now() });
+  currentDraftId ||= `draft:${crypto.randomUUID()}`;
+  const key = currentDraftId;
+  const snapshot = structuredClone({ version: 6, rows, extras, photo, corners, dept: $("dept").value, start: $("start").value, end: $("end").value, reviewed: $("reviewed").checked, savedAt: Date.now() });
   saveQueue = saveQueue.catch(() => {
   }).then(async () => {
     const db = await database();
     await new Promise((resolve, reject) => {
       const transaction = db.transaction("drafts", "readwrite");
-      transaction.objectStore("drafts").put(snapshot, "current");
+      transaction.objectStore("drafts").put(snapshot, key);
       transaction.oncomplete = resolve;
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error);
     });
     $("save-status").textContent = `\u8349\u7A3F\u5DF2\u4FDD\u5B58\u5728\u672C\u673A ${new Date(snapshot.savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+    draftList = draftList.filter((item) => item.key !== key);
+    draftList.push({ key, dept: snapshot.dept, start: snapshot.start, end: snapshot.end, savedAt: snapshot.savedAt });
+    renderDraftLibrary();
   }).catch((error) => {
     $("save-status").textContent = `\u8349\u7A3F\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u4FDD\u6301\u9875\u9762\u5F00\u542F\u3002${error.message || ""}`;
     throw error;
@@ -2835,9 +2909,23 @@ async function setPhoto(blob, reset = true) {
 }
 for (const id of ["photo", "camera"]) $(id).onchange = async (event) => {
   if (!event.target.files[0]) return;
+  let previousId = currentDraftId, moved = false;
   try {
+    if (active && (photo || rows.some((row) => row.quantity || row.amount))) {
+      await saveDraft();
+      previousId = currentDraftId;
+      currentDraftId = null;
+      active = false;
+      moved = true;
+    }
+    expandedRows.clear();
     await setPhoto(event.target.files[0]);
+    if (moved) message("\u5DF2\u65B0\u5EFA\u4E00\u4EFD\u8349\u7A3F\uFF0C\u4E0A\u4E00\u4EFD\u4ECD\u4FDD\u5B58\u5728\u8349\u7A3F\u5217\u8868\u4E2D\u3002");
   } catch (error) {
+    if (moved) {
+      currentDraftId = previousId;
+      active = true;
+    }
     message(`\u7167\u7247\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u5C1D\u8BD5 JPG \u6216 PNG\u3002${error.message}`, "error");
   }
 };
@@ -3053,13 +3141,16 @@ function renderRows() {
     const card = document.createElement("article");
     card.className = "drug";
     card.dataset.line = row.line;
+    const collapsed = row.confirmed && !expandedRows.has(row.line);
+    card.classList.toggle("is-collapsed", collapsed);
     const options = CATALOG.map(([name, spec], index) => `<option value="${index + 1}" ${Number(row.line) === index + 1 ? "selected" : ""}>${index + 1} ${escapeHtml(name)} ${escapeHtml(spec)}</option>`).join("");
-    card.innerHTML = `<div class="drug-head"><div><h3>\u7B2C ${row.line} \u884C ${escapeHtml(row.name)}</h3><p>${escapeHtml(row.spec)}<span class="row-status ${row.confirmed ? "confirmed" : ""}">${escapeHtml(statusText(row))}</span></p></div></div>
-      ${row.source === "candidate" ? `<p class="possible-blank">\u7591\u4F3C\u201C${escapeHtml(row.candidate || "\u7B14\u8FF9")}\u201D\uFF0C\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5</p>` : ""}
-      <div class="fields main-fields"><label>\u6570\u91CF<input data-field="quantity" aria-label="\u7B2C${row.line}\u884C\u6570\u91CF" inputmode="decimal" placeholder="${row.source === "candidate" ? `\u7591\u4F3C ${escapeHtml(row.candidate || "")}` : "\u586B\u5199\u6570\u91CF"}" value="${escapeHtml(row.quantity)}"></label><label>\u603B\u4EF7\uFF08\u5143\uFF09<input data-field="amount" aria-label="\u7B2C${row.line}\u884C\u603B\u4EF7" inputmode="decimal" value="${escapeHtml(row.amount)}"></label></div>
+    const compact = row.quantity ? `\u6570\u91CF ${escapeHtml(row.quantity)} \xB7 \u603B\u4EF7 ${escapeHtml(row.amount)} \u5143${row.amountMode === "manual" ? " \xB7 \u624B\u52A8\u603B\u4EF7" : ""}` : "\u5DF2\u786E\u8BA4\u7A7A\u767D";
+    card.innerHTML = `<div class="drug-head"><div><h3>\u7B2C ${row.line} \u884C ${escapeHtml(row.name)}</h3><p>${escapeHtml(row.spec)}<span class="row-status ${row.confirmed ? "confirmed" : ""}">${escapeHtml(statusText(row))}</span></p>${row.confirmed ? `<span class="compact-summary">${compact}</span>` : ""}</div>${row.confirmed ? `<button data-action="toggle" class="secondary" aria-expanded="${!collapsed}">${collapsed ? "\u4FEE\u6539" : "\u6536\u8D77"}</button>` : ""}</div>
+      ${row.source === "candidate" ? `<p class="possible-blank">${row.possibleBlank ? "\u68C0\u6D4B\u5230\u7EC6\u7B14\u8FF9\uFF0C\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5" : `\u7591\u4F3C\u201C${escapeHtml(row.candidate || "\u7B14\u8FF9")}\u201D\uFF0C\u8BF7\u6838\u5BF9\u6570\u91CF`}</p>` : ""}
+      <div class="fields main-fields"><label>\u6570\u91CF<input data-field="quantity" aria-label="\u7B2C${row.line}\u884C\u6570\u91CF" inputmode="decimal" placeholder="${row.source === "candidate" && row.possibleBlank ? "\u586B\u5199\u6570\u91CF\u6216\u786E\u8BA4\u7A7A\u767D" : row.source === "candidate" ? `\u7591\u4F3C ${escapeHtml(row.candidate || "")}` : "\u586B\u5199\u6570\u91CF"}" value="${escapeHtml(row.quantity)}"></label><label>\u603B\u4EF7\uFF08\u5143\uFF09<input data-field="amount" aria-label="\u7B2C${row.line}\u884C\u603B\u4EF7" inputmode="decimal" value="${escapeHtml(row.amount)}"></label></div>
       <details class="price-details"><summary>\u5E38\u7528\u5355\u4EF7 ${escapeHtml(row.unitPrice || "\u672A\u8BBE\u7F6E")} \u5143 \xB7 ${row.amountMode === "manual" ? "\u603B\u4EF7\u5DF2\u624B\u52A8\u4FEE\u6539" : "\u81EA\u52A8\u8BA1\u7B97\u603B\u4EF7"}</summary><label>\u4FEE\u6539\u5E38\u7528\u5355\u4EF7\uFF08\u5143\uFF09<input data-field="unitPrice" aria-label="\u7B2C${row.line}\u884C\u5355\u4EF7" inputmode="decimal" value="${escapeHtml(row.unitPrice || "")}"></label><label>\u5BF9\u5E94\u836F\u54C1\u884C<select aria-label="\u7B2C${row.line}\u884C\u836F\u54C1" data-field="medicine">${options}</select></label><div class="row-actions"><button data-action="reset-amount" class="secondary">\u6062\u590D\u81EA\u52A8\u8BA1\u7B97</button><button data-action="rescan" class="secondary" ${!photoCanvas || busy ? "disabled" : ""}>\u91CD\u8BC6\u522B\u8FD9\u4E00\u884C</button></div></details>
       <p class="row-note"></p><div class="row-actions primary-actions"><button data-action="confirm">\u786E\u8BA4\u65E0\u8BEF</button><button data-action="blank" class="secondary">\u786E\u8BA4\u7A7A\u767D</button></div>`;
-    if (photoCanvas) {
+    if (photoCanvas && !collapsed) {
       const band = row.band || [Number(row.line) / 26, (Number(row.line) + 1) / 26];
       const table = getTable();
       const crop = cropQuantityCell(table, band, quantityColumn);
@@ -3087,6 +3178,12 @@ function renderRows() {
       figure.append(label, img);
       card.insertBefore(figure, card.querySelector(".main-fields"));
     }
+    card.querySelector('[data-action="toggle"]')?.addEventListener("click", () => {
+      if (expandedRows.has(row.line)) expandedRows.delete(row.line);
+      else expandedRows.add(row.line);
+      renderRows();
+      requestAnimationFrame(() => scrollToReview($("rows").querySelector(`article[data-line="${row.line}"]`)));
+    });
     for (const input of card.querySelectorAll("input")) input.oninput = () => {
       row[input.dataset.field] = input.value;
       if (input.dataset.field === "amount") row.amountMode = "manual";
@@ -3147,11 +3244,13 @@ function renderRows() {
       row.candidate = "";
       row.possibleBlank = false;
       row.note = "";
+      expandedRows.delete(row.line);
       advanceReview(card);
       scheduleSave();
     };
     card.querySelector('[data-action="blank"]').onclick = () => {
       Object.assign(row, { quantity: "", amount: "", amountMode: "auto", source: "blank", candidate: "", possibleBlank: false, note: "", confirmed: true, forceVisible: false });
+      expandedRows.delete(row.line);
       invalidateReview();
       advanceReview(card);
       scheduleSave();
@@ -3236,8 +3335,19 @@ document.addEventListener("visibilitychange", () => {
   });
 });
 $("close-zoom").onclick = () => $("zoom").close();
-$("restore").onclick = async () => {
-  if (!draft) return;
+async function restoreDraft(key) {
+  if (!key) return;
+  if (active && currentDraftId !== key) await saveDraft();
+  const draft = await readDraft(key);
+  if (!draft) {
+    draftList = draftList.filter((item) => item.key !== key);
+    renderDraftLibrary();
+    return;
+  }
+  clearTimeout(saveTimer);
+  currentDraftId = key;
+  active = false;
+  expandedRows.clear();
   rows = prepareRows(draft.rows);
   corners = draft.corners || [];
   extras = draft.extras || [];
@@ -3250,28 +3360,14 @@ $("restore").onclick = async () => {
   cornerReady = corners.length === 4;
   if (photoCanvas) showQuality();
   active = true;
-  $("draft-banner").classList.add("hidden");
+  $("draft-library").open = false;
   $("review").classList.remove("hidden");
   renderRows();
   renderExtras();
   message("\u5DF2\u6062\u590D\u672C\u673A\u8349\u7A3F\u3002", "success");
-};
-$("clear-draft").onclick = async () => {
-  clearTimeout(saveTimer);
-  await saveQueue.catch(() => {
-  });
-  const db = await database();
-  await new Promise((resolve, reject) => {
-    const transaction = db.transaction("drafts", "readwrite");
-    transaction.objectStore("drafts").delete("current");
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-  });
-  draft = null;
-  active = false;
-  $("draft-banner").classList.add("hidden");
-  $("save-status").textContent = "\u672C\u673A\u4FDD\u5B58\u7684\u8349\u7A3F\u5DF2\u6E05\u9664\u3002";
-};
+  renderDraftLibrary();
+}
+$("restore").onclick = () => restoreDraft(draftList[0]?.key).catch((error) => message(`\u6062\u590D\u8349\u7A3F\u5931\u8D25\uFF1A${error.message}`, "error"));
 $("download").onclick = async () => {
   const validation = $("validation");
   validation.className = "help error";
@@ -3342,11 +3438,9 @@ $("update").onclick = async () => {
     registration.waiting.postMessage({ type: "ACTIVATE" });
   } else location.reload();
 };
-readDraft().then((value) => {
-  if (!value || ![2, 3, 4, 5].includes(value.version)) return;
-  draft = value;
-  $("draft-message").textContent = `\u53D1\u73B0 ${new Date(value.savedAt).toLocaleString("zh-CN")} \u7684\u672C\u673A\u8349\u7A3F`;
-  $("draft-banner").classList.remove("hidden");
+listDrafts().then((value) => {
+  draftList = value;
+  renderDraftLibrary();
 }).catch(() => {
   $("save-status").textContent = "\u6B64\u6D4F\u89C8\u5668\u6682\u65F6\u65E0\u6CD5\u4FDD\u5B58\u8349\u7A3F\uFF0C\u8BF7\u5B8C\u6210\u540E\u53CA\u65F6\u4E0B\u8F7D\u3002";
 });
