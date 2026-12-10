@@ -13,8 +13,9 @@ import {
   refreshAmount,
   rowError,
   summary,
-  unitPrice
-} from "./chunk-VAD22ZRZ.js";
+  unitPrice,
+  unusualQuantity
+} from "./chunk-K5FF7KQJ.js";
 
 // node_modules/.pnpm/jszip@3.10.1/node_modules/jszip/dist/jszip.min.js
 var require_jszip_min = __commonJS({
@@ -2618,6 +2619,31 @@ async function createDocx(rows2, info, extras2 = []) {
 // src/app.js
 var $ = (id) => document.getElementById(id);
 var priceKey = "anesthesia-default-prices-v1";
+var departmentKey = "anesthesia-recent-departments-v1";
+var appVersion = "2.10.0";
+var recentDepartments = [];
+try {
+  recentDepartments = JSON.parse(localStorage.getItem(departmentKey) || "[]") || [];
+} catch {
+  recentDepartments = [];
+}
+recentDepartments = Array.isArray(recentDepartments) ? recentDepartments.filter((value) => typeof value === "string") : [];
+function renderRecentDepartments() {
+  $("recent-depts").replaceChildren(...recentDepartments.slice(0, 5).map((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    return option;
+  }));
+}
+function rememberDepartment(dept) {
+  recentDepartments = [dept, ...recentDepartments.filter((value) => value !== dept)].slice(0, 5);
+  try {
+    localStorage.setItem(departmentKey, JSON.stringify(recentDepartments));
+  } catch {
+  }
+  renderRecentDepartments();
+}
+renderRecentDepartments();
 var savedPrices = {};
 try {
   savedPrices = JSON.parse(localStorage.getItem(priceKey) || "{}") || {};
@@ -2663,6 +2689,8 @@ var saveQueue = Promise.resolve();
 var busy = false;
 var active = false;
 var reviewToastTimer = null;
+var undoState = null;
+var zoomLine = 1;
 var expandedRows = /* @__PURE__ */ new Set();
 var escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 function message(text, kind = "") {
@@ -2683,6 +2711,7 @@ function setBusy(value) {
   document.querySelectorAll('[data-action="rescan"]').forEach((button) => {
     button.disabled = value;
   });
+  $("refresh-ocr").disabled = value;
 }
 function invalidateReview() {
   $("reviewed").checked = false;
@@ -2787,18 +2816,24 @@ function saveDraft() {
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error);
     });
-    $("save-status").textContent = `\u8349\u7A3F\u5DF2\u4FDD\u5B58\u5728\u672C\u673A ${new Date(snapshot.savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+    const savedTime = new Date(snapshot.savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    $("save-status").textContent = `\u8349\u7A3F\u5DF2\u4FDD\u5B58\u5728\u672C\u673A ${savedTime}`;
+    $("save-indicator").textContent = `\u5DF2\u81EA\u52A8\u4FDD\u5B58 ${savedTime}`;
+    $("save-indicator").classList.remove("error");
     draftList = draftList.filter((item) => item.key !== key);
     draftList.push({ key, dept: snapshot.dept, start: snapshot.start, end: snapshot.end, savedAt: snapshot.savedAt });
     renderDraftLibrary();
   }).catch((error) => {
     $("save-status").textContent = `\u8349\u7A3F\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u4FDD\u6301\u9875\u9762\u5F00\u542F\u3002${error.message || ""}`;
+    $("save-indicator").textContent = "\u8349\u7A3F\u4FDD\u5B58\u5931\u8D25";
+    $("save-indicator").classList.add("error");
     throw error;
   });
   return saveQueue;
 }
 function scheduleSave() {
   active = true;
+  $("save-indicator").textContent = "\u6B63\u5728\u4FDD\u5B58\u2026";
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => saveDraft().catch(() => {
   }), 450);
@@ -2957,6 +2992,19 @@ function getTable() {
   if (!tableCanvas) tableCanvas = rectify(photoCanvas, corners);
   return tableCanvas;
 }
+function oldOcrRows() {
+  return rows.filter((row) => !row.confirmed && row.amountMode !== "manual" && (row.source === "ocr" || row.source === "candidate") && row.ocrVersion !== appVersion);
+}
+function updateOldOcrNotice() {
+  $("old-ocr-notice").classList.toggle("hidden", !photoCanvas || !oldOcrRows().length);
+}
+function mergeRecognition(scanned) {
+  return prepareRows(scanned.map((row, index) => {
+    const previous = rows[index];
+    if (previous.confirmed || previous.source === "manual" || previous.amountMode === "manual") return { ...previous, band: row.band };
+    return { ...row, ocrVersion: appVersion, unitPrice: previous.unitPrice, amountMode: "auto", amount: "" };
+  }));
+}
 function modelProgress(detail) {
   const labels = { wasm: "\u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u7EC4\u4EF6\uFF08\u7EA6 11 MB\uFF09", model: "\u6B63\u5728\u8BFB\u53D6\u6570\u5B57\u6A21\u578B", initialize: "\u6B63\u5728\u521D\u59CB\u5316\u6A21\u578B", cache: "\u5DF2\u4ECE\u672C\u673A\u7F13\u5B58\u8BFB\u53D6\u7EC4\u4EF6" };
   const elapsed = modelStarted ? `\uFF0C\u5DF2\u7528 ${((performance.now() - modelStarted) / 1e3).toFixed(1)} \u79D2` : "";
@@ -3039,8 +3087,7 @@ $("recognize").onclick = async () => {
       return;
     }
     quantityColumn = result.quantityBounds?.left ? result.quantityBounds.left / canvas.width : 0.835;
-    const parsed = { rows: result.quantityRows, aligned: result.aligned };
-    rows = prepareRows(parsed.rows.map((row, index) => rows[index].source === "manual" ? { ...rows[index], band: row.band } : { ...row, unitPrice: rows[index].unitPrice, amountMode: rows[index].amountMode, amount: rows[index].amountMode === "manual" ? rows[index].amount : "" }));
+    rows = mergeRecognition(result.quantityRows);
     $("review").dataset.ocr = JSON.stringify({ width: canvas.width, height: canvas.height, method: "grid-digits" });
     $("review").classList.remove("hidden");
     invalidateReview();
@@ -3056,6 +3103,7 @@ $("recognize").onclick = async () => {
     setBusy(false);
   }
 };
+$("refresh-ocr").onclick = () => $("recognize").click();
 function statusText(row) {
   if (row.source === "candidate") return "\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5\uFF0C\u8BF7\u786E\u8BA4";
   if (quantityError(row)) return quantityError(row);
@@ -3076,6 +3124,17 @@ function renderSummary() {
   $("difference").textContent = `\u836F\u54C1\u884C\u91D1\u989D ${formatDecimal(computed.drugTotal)} \u5143 \uFF0B \u8865\u5145\u91D1\u989D ${formatDecimal(computed.extraTotal)} \u5143 \uFF1D ${formatDecimal(computed.total)} \u5143`;
   $("final-total").textContent = `\u5168\u90E8\u603B\u4EF7 ${formatDecimal(computed.total)} \u5143${computed.pending ? "\uFF08\u5F85\u6838\u5BF9\uFF09" : ""}`;
   $("final-ranking").textContent = computed.top.length ? `\u6570\u91CF\u524D\u4E94\uFF1A${computed.top.map((row) => `\u7B2C ${row.line} \u884C`).join("\u3001")}` : "\u6570\u91CF\u524D\u4E94\u5F85\u586B\u5199";
+  const topLines = new Set(computed.top.map((row) => row.line));
+  $("final-lines").innerHTML = computed.used.slice().sort((a, b) => Number(a.line) - Number(b.line)).map((row) => {
+    const price = decimal(row.amount) !== null && decimal(row.quantity) > 0n && row.amountMode === "manual" ? unitPrice(row.amount, row.quantity) : row.unitPrice || "\u5F85\u586B\u5199";
+    const amount = decimal(row.amount) === null ? "\u5F85\u586B\u5199" : `${formatDecimal(decimal(row.amount))} \u5143`;
+    return `<div class="detail-line"><strong>\u7B2C ${row.line} \u884C ${escapeHtml(row.name)}</strong><span>\u6570\u91CF ${escapeHtml(row.quantity)} \xB7 \u5355\u4EF7 ${escapeHtml(price)} \u5143 \xB7 \u884C\u603B\u4EF7 ${amount}</span><small>${topLines.has(row.line) ? "\u524D\u4E94 \xB7 " : ""}${row.confirmed ? "\u5DF2\u6838\u5BF9" : "\u5F85\u6838\u5BF9"}${row.amountMode === "manual" ? " \xB7 \u624B\u52A8\u603B\u4EF7" : ""}</small></div>`;
+  }).join("") + extras.map((extra, index) => `<div class="detail-line"><strong>\u8865\u5145\u91D1\u989D ${index + 1}${extra.label ? ` \xB7 ${escapeHtml(extra.label)}` : ""}</strong><span>${decimal(extra.amount) === null ? "\u5F85\u586B\u5199" : `${formatDecimal(decimal(extra.amount))} \u5143`}</span></div>`).join("") || '<p class="empty">\u6682\u65E0\u91D1\u989D\u660E\u7EC6\u3002</p>';
+  for (const card of $("rows").querySelectorAll("article[data-line]")) {
+    const row = rows[Number(card.dataset.line) - 1], warning = card.querySelector(".outlier-warning");
+    if (!warning) continue;
+    warning.classList.toggle("hidden", !unusualQuantity(row, rows));
+  }
 }
 function needsReview(row) {
   return row.source === "candidate" || Boolean((row.quantity || row.amount) && !row.confirmed);
@@ -3085,6 +3144,74 @@ function scrollToReview(target) {
   const progressHeight = $("review-progress").getBoundingClientRect().height;
   const top = window.scrollY + target.getBoundingClientRect().top - progressHeight - 18;
   window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+function locateLine(line) {
+  if (!$("rows").querySelector(`article[data-line="${line}"]`)) $("filter").value = "all";
+  expandedRows.add(String(line));
+  renderRows();
+  requestAnimationFrame(() => scrollToReview($("rows").querySelector(`article[data-line="${line}"]`)));
+}
+function showValidation(text, line = null, success = false) {
+  const validation = $("validation");
+  validation.className = `help ${success ? "success" : "error"}`;
+  validation.replaceChildren(document.createTextNode(text));
+  if (line !== null) {
+    const button = document.createElement("button");
+    button.textContent = `\u5B9A\u4F4D\u7B2C ${line} \u884C`;
+    button.type = "button";
+    button.className = "validation-jump secondary";
+    button.onclick = () => locateLine(line);
+    validation.append(button);
+  }
+}
+function renderDateWarning() {
+  const start = $("start").value, end = $("end").value;
+  $("date-warning").textContent = start && end && start > end ? "\u7ED3\u675F\u65E5\u671F\u4E0D\u80FD\u65E9\u4E8E\u5F00\u59CB\u65E5\u671F\uFF0C\u8BF7\u4FEE\u6539\u65E5\u671F\u3002" : "";
+  $("date-warning").classList.toggle("hidden", !$("date-warning").textContent);
+}
+function showZoomLine(line) {
+  zoomLine = Math.max(1, Math.min(25, line));
+  const row = rows[zoomLine - 1], band = row.band || [zoomLine / 26, (zoomLine + 1) / 26];
+  $("zoom-line").textContent = `\u7B2C ${zoomLine} \u884C \xB7 ${row.name}`;
+  $("zoom-image").src = cropBand(getTable(), band).toDataURL("image/jpeg", 0.9);
+  $("zoom-prev").disabled = zoomLine === 1;
+  $("zoom-next").disabled = zoomLine === 25;
+  if (!$("zoom").open) $("zoom").showModal();
+}
+$("zoom-prev").onclick = () => showZoomLine(zoomLine - 1);
+$("zoom-next").onclick = () => showZoomLine(zoomLine + 1);
+function showReviewToast(text, allowUndo = false) {
+  const toast = $("review-toast");
+  toast.replaceChildren(document.createTextNode(text));
+  if (allowUndo) {
+    const button = document.createElement("button");
+    button.textContent = "\u64A4\u9500";
+    button.className = "toast-undo";
+    button.onclick = () => {
+      if (!undoState) return;
+      const { line, previous, reviewed } = undoState;
+      undoState = null;
+      rows[Number(line) - 1] = previous;
+      expandedRows.add(line);
+      $("reviewed").checked = reviewed;
+      if ($("filter").value === "missing" && decimal(previous.amount) !== null) $("filter").value = "used";
+      renderRows();
+      scheduleSave();
+      requestAnimationFrame(() => scrollToReview($("rows").querySelector(`article[data-line="${line}"]`)));
+      toast.classList.add("hidden");
+      clearTimeout(reviewToastTimer);
+    };
+    toast.append(button);
+  }
+  toast.classList.remove("hidden");
+  clearTimeout(reviewToastTimer);
+  reviewToastTimer = setTimeout(() => {
+    toast.classList.add("hidden");
+    undoState = null;
+  }, allowUndo ? 6e3 : 4e3);
+}
+function offerUndo(row) {
+  undoState = { line: row.line, previous: structuredClone(row), reviewed: $("reviewed").checked };
 }
 $("next-review").onclick = () => {
   if (!$("review").classList.contains("hidden")) {
@@ -3108,17 +3235,13 @@ function advanceReview(card) {
       scrollToReview($("rows").querySelector(`article[data-line="${next.dataset.line}"]`));
     } else if (!rows.some(needsReview)) {
       scrollToReview($("final-review"));
-      const toast = $("review-toast");
-      toast.textContent = "\u5168\u90E8\u836F\u54C1\u5DF2\u6838\u5BF9\uFF0C\u8BF7\u68C0\u67E5\u603B\u989D\u5E76\u786E\u8BA4\u6CA1\u6709\u6F0F\u884C\u3002";
-      toast.classList.remove("hidden");
-      clearTimeout(reviewToastTimer);
-      reviewToastTimer = setTimeout(() => toast.classList.add("hidden"), 4e3);
     }
+    showReviewToast(next || rows.some(needsReview) ? "\u5DF2\u786E\u8BA4\uFF0C\u53EF\u64A4\u9500\u4E0A\u4E00\u6761\u3002" : "\u5168\u90E8\u836F\u54C1\u5DF2\u6838\u5BF9\uFF0C\u8BF7\u68C0\u67E5\u603B\u989D\u3002", true);
   });
 }
 function renderRows() {
   const filter = $("filter").value;
-  const visible = rows.filter((row) => filter === "all" || row.forceVisible || (filter === "pending" ? !row.confirmed && (row.source === "candidate" || row.quantity || row.amount) : row.source === "candidate" || row.quantity || row.amount));
+  const visible = rows.filter((row) => filter === "all" || (filter === "missing" ? decimal(row.quantity) > 0n && decimal(row.amount) === null : row.forceVisible || (filter === "pending" ? !row.confirmed && (row.source === "candidate" || row.quantity || row.amount) : row.source === "candidate" || row.quantity || row.amount)));
   if (filter !== "all") {
     const ranked = rankedRows(rows).map((row) => row.line);
     visible.sort((a, b) => {
@@ -3147,7 +3270,8 @@ function renderRows() {
     const compact = row.quantity ? `\u6570\u91CF ${escapeHtml(row.quantity)} \xB7 \u603B\u4EF7 ${escapeHtml(row.amount)} \u5143${row.amountMode === "manual" ? " \xB7 \u624B\u52A8\u603B\u4EF7" : ""}` : "\u5DF2\u786E\u8BA4\u7A7A\u767D";
     card.innerHTML = `<div class="drug-head"><div><h3>\u7B2C ${row.line} \u884C ${escapeHtml(row.name)}</h3><p>${escapeHtml(row.spec)}<span class="row-status ${row.confirmed ? "confirmed" : ""}">${escapeHtml(statusText(row))}</span></p>${row.confirmed ? `<span class="compact-summary">${compact}</span>` : ""}</div>${row.confirmed ? `<button data-action="toggle" class="secondary" aria-expanded="${!collapsed}">${collapsed ? "\u4FEE\u6539" : "\u6536\u8D77"}</button>` : ""}</div>
       ${row.source === "candidate" ? `<p class="possible-blank">${row.possibleBlank ? "\u68C0\u6D4B\u5230\u7EC6\u7B14\u8FF9\uFF0C\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5" : `\u7591\u4F3C\u201C${escapeHtml(row.candidate || "\u7B14\u8FF9")}\u201D\uFF0C\u8BF7\u6838\u5BF9\u6570\u91CF`}</p>` : ""}
-      <div class="fields main-fields"><label>\u6570\u91CF<input data-field="quantity" aria-label="\u7B2C${row.line}\u884C\u6570\u91CF" inputmode="decimal" placeholder="${row.source === "candidate" && row.possibleBlank ? "\u586B\u5199\u6570\u91CF\u6216\u786E\u8BA4\u7A7A\u767D" : row.source === "candidate" ? `\u7591\u4F3C ${escapeHtml(row.candidate || "")}` : "\u586B\u5199\u6570\u91CF"}" value="${escapeHtml(row.quantity)}"></label><label>\u603B\u4EF7\uFF08\u5143\uFF09<input data-field="amount" aria-label="\u7B2C${row.line}\u884C\u603B\u4EF7" inputmode="decimal" value="${escapeHtml(row.amount)}"></label></div>
+      <p class="outlier-warning hidden">\u6570\u91CF\u660E\u663E\u9AD8\u4E8E\u5176\u4ED6\u836F\u54C1\u884C\uFF0C\u8BF7\u5BF9\u7167\u539F\u56FE\u6838\u5BF9\u3002</p>
+      <div class="fields main-fields"><label>\u6570\u91CF<input data-field="quantity" aria-label="\u7B2C${row.line}\u884C\u6570\u91CF" inputmode="decimal" enterkeyhint="next" placeholder="${row.source === "candidate" && row.possibleBlank ? "\u586B\u5199\u6570\u91CF\u6216\u786E\u8BA4\u7A7A\u767D" : row.source === "candidate" ? `\u7591\u4F3C ${escapeHtml(row.candidate || "")}` : "\u586B\u5199\u6570\u91CF"}" value="${escapeHtml(row.quantity)}"></label><label>\u603B\u4EF7\uFF08\u5143\uFF09<small class="amount-source">${row.amountMode === "manual" ? "\u624B\u52A8\u4FEE\u6539" : "\u81EA\u52A8\u8BA1\u7B97"}</small><input data-field="amount" aria-label="\u7B2C${row.line}\u884C\u603B\u4EF7" inputmode="decimal" enterkeyhint="done" value="${escapeHtml(row.amount)}"></label></div>
       <details class="price-details"><summary>\u5E38\u7528\u5355\u4EF7 ${escapeHtml(row.unitPrice || "\u672A\u8BBE\u7F6E")} \u5143 \xB7 ${row.amountMode === "manual" ? "\u603B\u4EF7\u5DF2\u624B\u52A8\u4FEE\u6539" : "\u81EA\u52A8\u8BA1\u7B97\u603B\u4EF7"}</summary><label>\u4FEE\u6539\u5E38\u7528\u5355\u4EF7\uFF08\u5143\uFF09<input data-field="unitPrice" aria-label="\u7B2C${row.line}\u884C\u5355\u4EF7" inputmode="decimal" value="${escapeHtml(row.unitPrice || "")}"></label><label>\u5BF9\u5E94\u836F\u54C1\u884C<select aria-label="\u7B2C${row.line}\u884C\u836F\u54C1" data-field="medicine">${options}</select></label><div class="row-actions"><button data-action="reset-amount" class="secondary">\u6062\u590D\u81EA\u52A8\u8BA1\u7B97</button><button data-action="rescan" class="secondary" ${!photoCanvas || busy ? "disabled" : ""}>\u91CD\u8BC6\u522B\u8FD9\u4E00\u884C</button></div></details>
       <p class="row-note"></p><div class="row-actions primary-actions"><button data-action="confirm">\u786E\u8BA4\u65E0\u8BEF</button><button data-action="blank" class="secondary">\u786E\u8BA4\u7A7A\u767D</button></div>`;
     if (photoCanvas && !collapsed) {
@@ -3162,10 +3286,7 @@ function renderRows() {
       img.className = "quantity-preview";
       img.alt = `\u7B2C${row.line}\u884C\u6570\u91CF\u683C\uFF0C\u70B9\u51FB\u67E5\u770B\u6574\u884C\u539F\u56FE`;
       img.src = crop.toDataURL("image/jpeg", 0.9);
-      const openRow = () => {
-        $("zoom-image").src = cropBand(table, band).toDataURL("image/jpeg", 0.9);
-        $("zoom").showModal();
-      };
+      const openRow = () => showZoomLine(Number(row.line));
       img.onclick = openRow;
       img.tabIndex = 0;
       img.setAttribute("role", "button");
@@ -3200,6 +3321,7 @@ function renderRows() {
         card.querySelector('[data-field="amount"]').value = row.amount;
       }
       card.querySelector(".price-details summary").textContent = `\u5E38\u7528\u5355\u4EF7 ${row.unitPrice || "\u672A\u8BBE\u7F6E"} \u5143 \xB7 ${row.amountMode === "manual" ? "\u603B\u4EF7\u5DF2\u624B\u52A8\u4FEE\u6539" : "\u81EA\u52A8\u8BA1\u7B97\u603B\u4EF7"}`;
+      card.querySelector(".amount-source").textContent = row.amountMode === "manual" ? "\u624B\u52A8\u4FEE\u6539" : "\u81EA\u52A8\u8BA1\u7B97";
       if (input.dataset.field === "quantity") {
         row.source = "manual";
         row.confirmed = false;
@@ -3217,6 +3339,18 @@ function renderRows() {
       card.querySelector(".row-status").classList.remove("confirmed");
       renderSummary();
       scheduleSave();
+    };
+    card.querySelector('[data-field="quantity"]').onkeydown = (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        card.querySelector('[data-field="amount"]').focus();
+      }
+    };
+    card.querySelector('[data-field="amount"]').onkeydown = (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.currentTarget.blur();
+      }
     };
     card.querySelector("select").onchange = (event) => {
       const target = rows[Number(event.target.value) - 1];
@@ -3239,6 +3373,7 @@ function renderRows() {
         card.querySelector(".row-note").textContent = error;
         return;
       }
+      offerUndo(row);
       row.source = "manual";
       row.confirmed = true;
       row.candidate = "";
@@ -3249,6 +3384,7 @@ function renderRows() {
       scheduleSave();
     };
     card.querySelector('[data-action="blank"]').onclick = () => {
+      offerUndo(row);
       Object.assign(row, { quantity: "", amount: "", amountMode: "auto", source: "blank", candidate: "", possibleBlank: false, note: "", confirmed: true, forceVisible: false });
       expandedRows.delete(row.line);
       invalidateReview();
@@ -3262,6 +3398,7 @@ function renderRows() {
       row.confirmed = false;
       invalidateReview();
       card.querySelector(".price-details summary").textContent = `\u5E38\u7528\u5355\u4EF7 ${row.unitPrice || "\u672A\u8BBE\u7F6E"} \u5143 \xB7 \u81EA\u52A8\u8BA1\u7B97\u603B\u4EF7`;
+      card.querySelector(".amount-source").textContent = "\u81EA\u52A8\u8BA1\u7B97";
       renderSummary();
       scheduleSave();
     };
@@ -3272,7 +3409,7 @@ function renderRows() {
         const crop = cropBand(getTable(), band);
         const result = await runWorker("recognize", crop, row.line);
         const amount = row.amount;
-        Object.assign(row, prepareRows([{ ...result.quantityRows[0], unitPrice: row.unitPrice, amountMode: row.amountMode, amount, band: row.band, confirmed: false, forceVisible: true }])[0]);
+        Object.assign(row, prepareRows([{ ...result.quantityRows[0], ocrVersion: appVersion, unitPrice: row.unitPrice, amountMode: row.amountMode, amount, band: row.band, confirmed: false, forceVisible: true }])[0]);
         invalidateReview();
         renderRows();
         scheduleSave();
@@ -3286,6 +3423,7 @@ function renderRows() {
     container.append(card);
   }
   renderSummary();
+  updateOldOcrNotice();
 }
 $("manual").onclick = () => {
   $("review").classList.remove("hidden");
@@ -3303,6 +3441,7 @@ $("add").onclick = () => {
     renderRows();
     return;
   }
+  if ($("filter").value === "missing") $("filter").value = "all";
   row.forceVisible = true;
   renderRows();
   $(`rows`).querySelector(`[data-line="${row.line}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -3312,19 +3451,20 @@ $("reviewed").onchange = () => {
     const pending = rows.find((row) => row.source === "candidate" || (row.quantity || row.amount) && !row.confirmed);
     if (pending) {
       $("reviewed").checked = false;
-      $("validation").textContent = `\u8BF7\u5148\u6838\u5BF9\u7B2C ${pending.line} \u884C\uFF0C\u70B9\u51FB\u201C\u786E\u8BA4\u65E0\u8BEF\u201D\u6216\u201C\u786E\u8BA4\u7A7A\u767D\u201D\u3002`;
+      showValidation(`\u8BF7\u5148\u6838\u5BF9\u7B2C ${pending.line} \u884C\uFF0C\u70B9\u51FB\u201C\u786E\u8BA4\u65E0\u8BEF\u201D\u6216\u201C\u786E\u8BA4\u7A7A\u767D\u201D\u3002`, pending.line);
       return;
     }
     const invalid = rows.find((row) => quantityError(row));
     if (invalid) {
       $("reviewed").checked = false;
-      $("validation").textContent = `\u7B2C ${invalid.line} \u884C${quantityError(invalid)}\u3002`;
+      showValidation(`\u7B2C ${invalid.line} \u884C${quantityError(invalid)}\u3002`, invalid.line);
       return;
     }
   }
   scheduleSave();
 };
 for (const id of ["dept", "start", "end"]) $(id).oninput = () => {
+  renderDateWarning();
   renderSummary();
   scheduleSave();
 };
@@ -3355,6 +3495,7 @@ async function restoreDraft(key) {
     row.confirmed = false;
   });
   for (const id of ["dept", "start", "end"]) $(id).value = draft[id] || "";
+  renderDateWarning();
   $("reviewed").checked = draft.version >= 5 && Boolean(draft.reviewed);
   if (draft.photo) await setPhoto(draft.photo, false);
   cornerReady = corners.length === 4;
@@ -3365,23 +3506,28 @@ async function restoreDraft(key) {
   renderRows();
   renderExtras();
   message("\u5DF2\u6062\u590D\u672C\u673A\u8349\u7A3F\u3002", "success");
+  $("save-indicator").textContent = `\u5DF2\u6062\u590D\u8349\u7A3F ${new Date(draft.savedAt || Date.now()).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
   renderDraftLibrary();
 }
 $("restore").onclick = () => restoreDraft(draftList[0]?.key).catch((error) => message(`\u6062\u590D\u8349\u7A3F\u5931\u8D25\uFF1A${error.message}`, "error"));
 $("download").onclick = async () => {
-  const validation = $("validation");
-  validation.className = "help error";
   try {
     const info = identity($("dept").value, $("start").value, $("end").value);
     if (!summary(rows).used.length) throw new Error("\u8BF7\u5148\u586B\u5199\u81F3\u5C11\u4E00\u884C\u836F\u54C1\u3002");
     const pending = rows.find((row) => row.source === "candidate" || (row.quantity || row.amount) && !row.confirmed);
-    if (pending) throw new Error(`\u8BF7\u5148\u6838\u5BF9\u7B2C ${pending.line} \u884C\u3002`);
+    if (pending) {
+      showValidation(`\u8BF7\u5148\u6838\u5BF9\u7B2C ${pending.line} \u884C\u3002`, pending.line);
+      return;
+    }
     const invalid = rows.find((row) => rowError(row));
-    if (invalid) throw new Error(`\u7B2C ${invalid.line} \u884C${rowError(invalid)}\u3002`);
+    if (invalid) {
+      showValidation(`\u7B2C ${invalid.line} \u884C${rowError(invalid)}\u3002`, invalid.line);
+      return;
+    }
     if (!$("reviewed").checked) throw new Error("\u8BF7\u5BF9\u7167\u539F\u56FE\u6838\u5BF9\u5168\u90E8\u836F\u54C1\uFF0C\u518D\u52FE\u9009\u6CA1\u6709\u6F0F\u884C\u3002");
     if (extras.some((extra) => decimal(extra.amount) === null)) throw new Error("\u8BF7\u8865\u5168\u8865\u5145\u91D1\u989D\uFF0C\u6216\u5220\u9664\u7A7A\u767D\u9879\u3002");
     $("download").disabled = true;
-    validation.textContent = "\u6B63\u5728\u586B\u5165\u539F\u59CB Word \u6A21\u677F\u2026";
+    showValidation("\u6B63\u5728\u586B\u5165\u539F\u59CB Word \u6A21\u677F\u2026", null, true);
     const blob = await createDocx(rows, info, extras);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -3391,6 +3537,9 @@ $("download").onclick = async () => {
     const result = $("download-result");
     result.replaceChildren();
     result.append(link);
+    const hint = document.createElement("small");
+    hint.textContent = `\u6587\u4EF6\uFF1A${info.filename}\u3002\u5982\u672A\u770B\u5230\u4E0B\u8F7D\u63D0\u793A\uFF0C\u8BF7\u5728\u624B\u673A\u6D4F\u89C8\u5668\u7684\u201C\u4E0B\u8F7D\u201D\u4E2D\u67E5\u627E\u3002`;
+    result.append(hint);
     link.click();
     if (navigator.canShare) {
       const file = new File([blob], info.filename, { type: blob.type });
@@ -3403,12 +3552,12 @@ $("download").onclick = async () => {
         result.append(share);
       }
     }
-    validation.textContent = `\u5DF2\u751F\u6210 ${info.filename}`;
-    validation.className = "help success";
+    showValidation(`\u5DF2\u751F\u6210 ${info.filename}`, null, true);
+    rememberDepartment(info.dept);
     saveDraft().catch(() => {
     });
   } catch (error) {
-    validation.textContent = error.message;
+    showValidation(error.message);
   } finally {
     $("download").disabled = false;
   }
@@ -3443,6 +3592,8 @@ listDrafts().then((value) => {
   renderDraftLibrary();
 }).catch(() => {
   $("save-status").textContent = "\u6B64\u6D4F\u89C8\u5668\u6682\u65F6\u65E0\u6CD5\u4FDD\u5B58\u8349\u7A3F\uFF0C\u8BF7\u5B8C\u6210\u540E\u53CA\u65F6\u4E0B\u8F7D\u3002";
+  $("save-indicator").textContent = "\u8349\u7A3F\u4FDD\u5B58\u4E0D\u53EF\u7528";
+  $("save-indicator").classList.add("error");
 });
 function renderExtras() {
   $("extras").replaceChildren();

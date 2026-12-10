@@ -19,10 +19,11 @@
   <section class="card">
     <h2>基本信息</h2>
     <div class="fields">
-      <label class="wide">科室名称<input id="dept" value="日间" autocomplete="organization" placeholder="例如 日间"><small>自动补全“麻醉部”</small></label>
+      <label class="wide">科室名称<input id="dept" value="日间" autocomplete="organization" list="recent-depts" placeholder="例如 日间"><datalist id="recent-depts"></datalist><small>自动补全“麻醉部”，可选择本机近期科室</small></label>
       <label>开始日期<input id="start" type="date"></label>
       <label>结束日期<input id="end" type="date"></label>
     </div>
+    <p id="date-warning" class="row-note hidden" role="status"></p>
   </section>
   <section class="card">
     <h2>检查表照片</h2>
@@ -40,26 +41,28 @@
   </section>
   <section id="review" class="card hidden">
     <h2>核对全部药品</h2>
-    <div id="review-progress" class="review-progress"><strong id="remaining">还剩 0 行待核对</strong><button id="next-review" class="secondary" type="button">下一条</button></div>
+    <div id="review-progress" class="review-progress"><div><strong id="remaining">还剩 0 行待核对</strong><small id="save-indicator">尚未保存</small></div><button id="next-review" class="secondary" type="button">下一条</button></div>
+    <div id="old-ocr-notice" class="notice hidden">这份草稿含旧版识别的待核对行。<button id="refresh-ocr" class="secondary" type="button">重新识别待核对行</button></div>
     <div class="metrics"><div><span id="total-label">全部总价预览（待核对）</span><strong id="total">0.00</strong><small>元</small></div><div><span>有数量的药品</span><strong id="used-count">0</strong><small id="pending-count"></small></div></div>
     <p class="help">每行直接核对数量与总价，修改后点击“确认无误”；划痕或空行点击“确认空白”。</p>
     <p id="difference" class="help"></p>
     <details id="ranking" open><summary>数量前五预览</summary><ol id="top-five"></ol></details>
-    <div class="filter"><label for="filter">显示药品</label><select id="filter"><option value="used">有数据或待核对</option><option value="all">全部 25 行</option><option value="pending">待核对</option></select></div>
+    <div class="filter"><label for="filter">显示药品</label><select id="filter"><option value="used">有数据或待核对</option><option value="all">全部 25 行</option><option value="pending">待核对</option><option value="missing">待补金额</option></select></div>
     <div id="rows"></div>
     <div class="actions"><button id="add" class="secondary">补充药品</button></div>
     <section class="extras"><h3>补充金额</h3><p class="help">额外金额计入总额。药品数量决定前五排名。</p><div id="extras"></div><button id="add-extra" class="secondary">添加一笔金额</button></section>
     <div id="final-review" class="final-review"><strong>导出前核对</strong><span id="final-total">全部总价 0.00 元</span><small id="final-ranking">数量前五待填写</small></div>
+    <details id="final-details" class="final-details"><summary>展开全部金额明细</summary><div id="final-lines"></div></details>
     <label class="check"><input type="checkbox" id="reviewed">我已对照原图核对全部药品，确认没有漏行</label>
     <p id="validation" class="help" aria-live="polite"></p>
     <div class="actions"><button id="download">生成 Word</button><button id="save" class="secondary">保存草稿</button></div>
     <p id="save-status" class="help" aria-live="polite"></p>
     <p id="download-result" role="status"></p>
   </section>
-  <footer>v2.9 · lyz2026.12.10</footer>
+  <footer>v2.10 · lyz2026.12.10</footer>
 </main>
 <div id="review-toast" class="review-toast hidden" role="status" aria-live="polite"></div>
-<dialog id="zoom"><button id="close-zoom" class="secondary">关闭原图</button><img id="zoom-image" alt="当前药品行原图"></dialog>
+<dialog id="zoom"><div class="zoom-tools"><button id="zoom-prev" class="secondary" type="button">上一行</button><strong id="zoom-line">第 1 行</strong><button id="zoom-next" class="secondary" type="button">下一行</button></div><button id="close-zoom" class="secondary" type="button">关闭原图</button><img id="zoom-image" alt="当前药品行原图"></dialog>
 <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

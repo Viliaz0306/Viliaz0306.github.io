@@ -110,6 +110,15 @@ function rankedRows(rows) {
     return difference === 0n ? Number(a.line) - Number(b.line) : difference > 0n ? 1 : -1;
   });
 }
+function unusualQuantity(row, rows) {
+  const quantity = decimal(row.quantity);
+  if (row.source === "candidate" || quantity === null || quantity <= 0n) return false;
+  const others = rows.filter((other) => other !== row && other.source !== "candidate").map((other) => decimal(other.quantity)).filter((value) => value !== null && value > 0n).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  if (others.length < 3) return false;
+  const middle = Math.floor(others.length / 2);
+  const median = others.length % 2 ? others[middle] : (others[middle - 1] + others[middle]) / 2n;
+  return quantity > median * 10n;
+}
 function rowError(row) {
   if (!row.quantity.trim() && !row.amount.trim()) return "";
   const quantity = decimal(row.quantity), amount = decimal(row.amount);
@@ -136,7 +145,7 @@ function identity(department, start, end) {
   if (!input || /[<>:"/\\|?*\u0000-\u001f]/.test(input)) throw new Error("\u8BF7\u586B\u5199\u6709\u6548\u7684\u79D1\u5BA4\u540D\u79F0");
   const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && (/* @__PURE__ */ new Date(`${value}T12:00:00Z`)).toISOString().startsWith(value);
   if (!validDate(start) || !validDate(end) || start > end) throw new Error("\u8BF7\u586B\u5199\u6B63\u786E\u7684\u5F00\u59CB\u548C\u7ED3\u675F\u65E5\u671F");
-  const dept = input.endsWith("\u9EBB\u9189\u90E8") ? input : `${input}\u9EBB\u9189\u90E8`;
+  const dept = input.endsWith("\u90E8") ? input : `${input}\u9EBB\u9189\u90E8`;
   const period = `${start.replaceAll("-", ".")}-${end.replaceAll("-", ".")}`;
   return { dept, period, filename: `\u9EBB\u9189\u533B\u5B66\u4E2D\u5FC3\u68C0\u67E5\u8868+${dept}+${period}.docx` };
 }
@@ -154,6 +163,7 @@ export {
   refreshAmount,
   quantityError,
   rankedRows,
+  unusualQuantity,
   rowError,
   summary,
   identity
