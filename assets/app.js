@@ -1,5 +1,6 @@
 import {
   CATALOG,
+  DEFAULT_PRICES,
   __commonJS,
   __require,
   __toESM,
@@ -9,10 +10,11 @@ import {
   identity,
   quantityError,
   rankedRows,
+  refreshAmount,
   rowError,
   summary,
   unitPrice
-} from "./chunk-UCBKYZOI.js";
+} from "./chunk-5TJGE3JI.js";
 
 // node_modules/.pnpm/jszip@3.10.1/node_modules/jszip/dist/jszip.min.js
 var require_jszip_min = __commonJS({
@@ -2406,37 +2408,67 @@ function detectCorners(canvas) {
   ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
   const { data } = ctx.getImageData(0, 0, sample.width, sample.height);
   const w = sample.width, h = sample.height;
-  function dark(x, y) {
-    const index = (Math.max(0, Math.min(h - 1, y)) * w + x) * 4;
-    return data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114 < 95;
+  const ink = new Uint8Array(w * h);
+  for (let i = 0; i < ink.length; i++) {
+    const offset = i * 4;
+    ink[i] = data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114 < 110 ? 1 : 0;
   }
-  const lines = [];
-  for (let y = Math.round(h * 0.1); y < h * 0.98; y += 2) {
-    let best = null;
-    for (let slope = -0.025; slope <= 0.025; slope += 5e-3) {
-      let count = 0, left = w, right = 0, segmentLeft = 0, lastDark = -100;
-      for (let x = 5; x < w - 5; x += 2) {
-        const yy = Math.round(y + slope * (x - w / 2));
-        if (dark(x, yy) || dark(x, yy - 1) || dark(x, yy + 1)) {
-          if (x - lastDark > 10) segmentLeft = x;
-          lastDark = x;
-          if (x - segmentLeft > count) {
-            count = x - segmentLeft;
-            left = segmentLeft;
-            right = x;
-          }
-        }
+  const darkColumn = (x, y) => x > 0 && x < w - 1 && (ink[y * w + x - 1] || ink[y * w + x] || ink[y * w + x + 1]);
+  const darkRow = (x, y) => y > 0 && y < h - 1 && (ink[(y - 1) * w + x] || ink[y * w + x] || ink[(y + 1) * w + x]);
+  const vertical = [];
+  for (let x = Math.round(w * 0.06); x < w * 0.94; x += 2) {
+    let best = { score: 0, slope: 0 };
+    for (let slope = -0.08; slope <= 0.081; slope += 0.01) {
+      let hits = 0, count = 0;
+      for (let y = Math.round(h * 0.26); y < h * 0.85; y += 3) {
+        const xx = Math.round(x + slope * (y - h * 0.55));
+        if (xx < 1 || xx >= w - 1) continue;
+        count++;
+        hits += Number(darkColumn(xx, y));
       }
-      if (count > w * 0.53 && (!best || count > best.count)) best = { y, slope, left, right, count };
+      if (hits / count > best.score) best = { score: hits / count, slope };
     }
-    if (best) lines.push(best);
+    if (best.score > 0.74) vertical.push({ x, ...best });
   }
-  if (lines.length < 6 || lines.at(-1).y - lines[0].y < h * 0.4) {
-    return { automatic: false, points: [[0.08, 0.15], [0.92, 0.15], [0.92, 0.96], [0.08, 0.96]] };
+  vertical.sort((a, b) => b.score - a.score);
+  const columns = [];
+  for (const candidate of vertical) if (columns.every((line) => Math.abs(line.x - candidate.x) > 10)) columns.push(candidate);
+  columns.sort((a, b) => a.x - b.x);
+  const left = columns[0], right = columns.at(-1);
+  const fallback = { automatic: false, points: [[0.08, 0.15], [0.92, 0.15], [0.92, 0.96], [0.08, 0.96]] };
+  if (!left || !right || right.x - left.x < w * 0.55) return fallback;
+  const horizontal = [];
+  const middle = (left.x + right.x) / 2;
+  for (let y = Math.round(h * 0.12); y < h * 0.96; y += 2) {
+    let best = { score: 0, slope: 0 };
+    for (let slope = -0.05; slope <= 0.051; slope += 0.01) {
+      let hits = 0, count = 0;
+      for (let x = left.x + 5; x < right.x - 5; x += 3) {
+        const yy = Math.round(y + slope * (x - middle));
+        if (yy < 1 || yy >= h - 1) continue;
+        count++;
+        hits += Number(darkRow(x, yy));
+      }
+      if (hits / count > best.score) best = { score: hits / count, slope };
+    }
+    if (best.score > 0.75) horizontal.push({ y, ...best });
   }
-  const top = lines[0], bottom = lines.at(-1);
-  const point = (line, x) => [x / w, (line.y + line.slope * (x - w / 2)) / h];
-  return { automatic: true, points: [point(top, top.left), point(top, top.right), point(bottom, bottom.right), point(bottom, bottom.left)] };
+  horizontal.sort((a, b) => b.score - a.score);
+  const rules = [];
+  for (const candidate of horizontal) if (rules.every((line) => Math.abs(line.y - candidate.y) > 8)) rules.push(candidate);
+  rules.sort((a, b) => a.y - b.y);
+  if (rules.length !== 27 || rules.at(-1).y - rules[0].y < h * 0.55) return fallback;
+  const top = rules[0], bottom = rules.at(-1);
+  const intersection = (verticalLine, horizontalLine) => {
+    let y = horizontalLine.y;
+    let x = verticalLine.x;
+    for (let i = 0; i < 3; i++) {
+      x = verticalLine.x + verticalLine.slope * (y - h * 0.55);
+      y = horizontalLine.y + horizontalLine.slope * (x - middle);
+    }
+    return [x / w, y / h];
+  };
+  return { automatic: true, points: [intersection(left, top), intersection(right, top), intersection(right, bottom), intersection(left, bottom)] };
 }
 function solve(matrix, values) {
   const rows2 = matrix.map((row, index) => [...row, values[index]]);
@@ -2525,7 +2557,7 @@ function fillTemplateXml(xml, rows2, info, extras2 = []) {
   replaceText(cells(tableRows[1])[2], formatDecimal(computed.total), document2);
   for (let index = 0; index < 5; index++) {
     const row = computed.top[index];
-    const values = row ? [row.name, row.spec, row.quantity, unitPrice(row.amount, row.quantity), formatDecimal(BigInt(0))] : ["", "", "", "", ""];
+    const values = row ? [row.name, row.spec, row.quantity, row.amountMode === "auto" && row.unitPrice ? row.unitPrice : unitPrice(row.amount, row.quantity), formatDecimal(BigInt(0))] : ["", "", "", "", ""];
     if (row) values[4] = formatDecimal(summary([row]).total);
     cells(tableRows[index + 4]).slice(-5).forEach((cell, col) => replaceText(cell, values[col], document2));
   }
@@ -2542,12 +2574,33 @@ async function createDocx(rows2, info, extras2 = []) {
 
 // src/app.js
 var $ = (id) => document.getElementById(id);
-var rows = emptyRows();
+var priceKey = "anesthesia-default-prices-v1";
+var savedPrices = {};
+try {
+  savedPrices = JSON.parse(localStorage.getItem(priceKey) || "{}") || {};
+} catch {
+  savedPrices = {};
+}
+function defaultPrice(line) {
+  return Object.hasOwn(savedPrices, line) ? savedPrices[line] : DEFAULT_PRICES[line] || "";
+}
+function prepareRows(data = emptyRows()) {
+  return data.map((row) => {
+    row.unitPrice = row.unitPrice ?? defaultPrice(row.line);
+    row.amountMode = row.amountMode || (row.amount ? "manual" : "auto");
+    return refreshAmount(row);
+  });
+}
+function freshRows() {
+  return prepareRows(emptyRows().map((row) => ({ ...row, unitPrice: defaultPrice(row.line) })));
+}
+var rows = freshRows();
 var extras = [];
 var photo = null;
 var photoCanvas = null;
 var tableCanvas = null;
 var corners = [];
+var cornerReady = false;
 var worker = null;
 var workerSequence = 0;
 var pendingWorker = null;
@@ -2565,7 +2618,8 @@ function message(text, kind = "") {
 }
 function setBusy(value) {
   busy = value;
-  for (const id of ["recognize", "rotate", "detect", "photo", "camera"]) $(id).disabled = value;
+  for (const id of ["recognize", "rotate", "detect", "photo", "camera", "preload", "verify"]) $(id).disabled = value;
+  $("cancel").classList.toggle("hidden", !value);
   document.querySelectorAll('[data-action="rescan"]').forEach((button) => {
     button.disabled = value;
   });
@@ -2593,7 +2647,7 @@ async function readDraft() {
 function saveDraft() {
   if (!active) return Promise.resolve();
   clearTimeout(saveTimer);
-  const snapshot = structuredClone({ version: 3, rows, extras, photo, corners, dept: $("dept").value, start: $("start").value, end: $("end").value, reviewed: $("reviewed").checked, savedAt: Date.now() });
+  const snapshot = structuredClone({ version: 4, rows, extras, photo, corners, dept: $("dept").value, start: $("start").value, end: $("end").value, reviewed: $("reviewed").checked, savedAt: Date.now() });
   saveQueue = saveQueue.catch(() => {
   }).then(async () => {
     const db = await database();
@@ -2659,6 +2713,7 @@ function renderCornerControls() {
     input.value = Math.round(point[dimension] * 1e3);
     input.oninput = () => {
       corners[index][dimension] = Number(input.value) / 1e3;
+      cornerReady = true;
       tableCanvas = null;
       drawCorners();
       invalidateReview();
@@ -2683,6 +2738,7 @@ $("corners").onpointermove = (event) => {
   if (dragging < 0) return;
   const box = event.currentTarget.getBoundingClientRect();
   corners[dragging] = [Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)), Math.max(0, Math.min(1, (event.clientY - box.top) / box.height))];
+  cornerReady = true;
   tableCanvas = null;
   drawCorners();
 };
@@ -2701,8 +2757,9 @@ async function setPhoto(blob, reset = true) {
   if (reset) {
     const detection = detectCorners(photoCanvas);
     corners = detection.points;
+    cornerReady = detection.automatic;
     message(detection.automatic ? "\u5DF2\u5B9A\u4F4D\u8868\u683C\u8FB9\u6846\uFF0C\u8BF7\u68C0\u67E5\u56DB\u89D2\u540E\u8BC6\u522B\u3002" : "\u8BF7\u5C06\u56DB\u4E2A\u5706\u70B9\u62D6\u5230\u836F\u54C1\u8868\u683C\u5916\u6846\u56DB\u89D2\uFF0C\u518D\u5F00\u59CB\u8BC6\u522B\u3002");
-    rows = emptyRows();
+    rows = freshRows();
     deleted = null;
     $("undo").disabled = true;
     invalidateReview();
@@ -2724,11 +2781,13 @@ for (const id of ["photo", "camera"]) $(id).onchange = async (event) => {
 $("detect").onclick = () => {
   const detection = detectCorners(photoCanvas);
   corners = detection.points;
+  cornerReady = detection.automatic;
   tableCanvas = null;
   drawCorners();
   renderCornerControls();
   invalidateReview();
   scheduleSave();
+  message(detection.automatic ? "\u5DF2\u91CD\u65B0\u5B9A\u4F4D\u5B8C\u6574\u8868\u683C\uFF0C\u8BF7\u68C0\u67E5\u56DB\u89D2\u3002" : "\u672A\u80FD\u53EF\u9760\u5B9A\u4F4D\u5916\u6846\uFF0C\u8BF7\u62D6\u52A8\u56DB\u89D2\u3002");
 };
 $("rotate").onclick = async () => {
   const rotated = document.createElement("canvas");
@@ -2745,14 +2804,23 @@ function getTable() {
   if (!tableCanvas) tableCanvas = rectify(photoCanvas, corners);
   return tableCanvas;
 }
-function recognizeCanvas(canvas, single = null) {
+function modelProgress(detail) {
+  const labels = { wasm: "\u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u7EC4\u4EF6\uFF08\u7EA6 11 MB\uFF09", model: "\u6B63\u5728\u8BFB\u53D6\u6570\u5B57\u6A21\u578B", initialize: "\u6B63\u5728\u521D\u59CB\u5316\u6A21\u578B", cache: "\u5DF2\u4ECE\u672C\u673A\u7F13\u5B58\u8BFB\u53D6\u7EC4\u4EF6" };
+  if (detail.stage === "download") {
+    const loaded = (detail.size / 1048576).toFixed(1);
+    const total = detail.total ? ` / ${(detail.total / 1048576).toFixed(1)} MB` : " MB";
+    $("model-status").textContent = `\u6B63\u5728\u4E0B\u8F7D\u6A21\u578B\u7EC4\u4EF6\uFF1A${loaded}${total}`;
+  } else $("model-status").textContent = labels[detail.stage] || "\u6B63\u5728\u51C6\u5907\u6A21\u578B";
+}
+function runWorker(action, canvas = null, single = null) {
   if (pendingWorker) return Promise.reject(new Error("\u6B63\u5728\u5904\u7406\u53E6\u4E00\u9879\u8BC6\u522B\uFF0C\u8BF7\u7A0D\u5019"));
   if (!worker) {
     worker = new Worker("/assets/ocr-worker.js", { type: "module" });
     worker.onmessage = (event) => {
       const data = event.data;
       if (data.type === "progress") {
-        message(data.message);
+        if (data.channel === "model") modelProgress(data.detail);
+        else message(data.message);
         return;
       }
       if (pendingWorker?.id !== data.id) return;
@@ -2771,36 +2839,71 @@ function recognizeCanvas(canvas, single = null) {
       worker = null;
     };
   }
-  const pixels = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+  const pixels = canvas?.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) => {
     const id = ++workerSequence;
     const timer = setTimeout(() => {
       worker.terminate();
       worker = null;
       pendingWorker = null;
-      reject(new Error("\u8BC6\u522B\u7B49\u5F85\u65F6\u95F4\u8F83\u957F\uFF0C\u8BF7\u91CD\u8BD5\u6216\u624B\u52A8\u586B\u5199"));
-    }, 24e4);
+      reject(new Error("\u7B49\u5F85\u8D85\u8FC7 90 \u79D2\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u6539\u7528\u624B\u52A8\u586B\u5199"));
+    }, 9e4);
     pendingWorker = { id, resolve, reject, timer };
-    worker.postMessage({ id, pixels: pixels.data.buffer, width: canvas.width, height: canvas.height, single }, [pixels.data.buffer]);
+    const payload = { id, action, single };
+    if (pixels) Object.assign(payload, { pixels: pixels.data.buffer, width: canvas.width, height: canvas.height });
+    worker.postMessage(payload, pixels ? [pixels.data.buffer] : []);
   });
 }
+$("cancel").onclick = () => {
+  if (pendingWorker) {
+    clearTimeout(pendingWorker.timer);
+    pendingWorker.reject(new Error("\u5DF2\u53D6\u6D88\u8BC6\u522B"));
+    pendingWorker = null;
+  }
+  worker?.terminate();
+  worker = null;
+  message("\u5DF2\u53D6\u6D88\u3002\u53EF\u7EE7\u7EED\u624B\u52A8\u586B\u5199\u3002");
+  setBusy(false);
+};
+for (const [button, action] of [["preload", "preload"], ["verify", "verify"]]) $(button).onclick = async () => {
+  setBusy(true);
+  const started = performance.now();
+  try {
+    const result = await runWorker(action);
+    $("model-status").textContent = `${action === "verify" ? "\u6A21\u578B\u9A8C\u8BC1\u901A\u8FC7\uFF0C\u53EF\u6B63\u5E38\u8BC6\u522B" : "\u6A21\u578B\u5DF2\u52A0\u8F7D"}\uFF0C\u7528\u65F6 ${((performance.now() - started) / 1e3).toFixed(1)} \u79D2\u3002`;
+  } catch (error) {
+    $("model-status").textContent = `\u6A21\u578B\u672A\u5C31\u7EEA\uFF1A${error.message}`;
+  } finally {
+    setBusy(false);
+  }
+};
 $("recognize").onclick = async () => {
   if (!photoCanvas) {
     message("\u8BF7\u5148\u62CD\u7167\u6216\u4ECE\u76F8\u518C\u9009\u62E9\u68C0\u67E5\u8868\u3002", "error");
     return;
   }
+  if (!cornerReady) {
+    message("\u8868\u683C\u5916\u6846\u5B9A\u4F4D\u4E0D\u53EF\u9760\uFF0C\u8BF7\u5148\u8C03\u6574\u56DB\u89D2\uFF0C\u518D\u8BC6\u522B\u3002", "error");
+    return;
+  }
   setBusy(true);
   try {
+    message("\u6B63\u5728\u6821\u6B63\u8868\u683C\u5916\u6846\u2026");
     const canvas = getTable();
-    const result = await recognizeCanvas(canvas);
+    const result = await runWorker("recognize", canvas);
+    if (!result.aligned) {
+      message(`${result.reason}\uFF0C\u8BF7\u6821\u6B63\u56DB\u89D2\u540E\u91CD\u8BD5\u3002`, "error");
+      return;
+    }
     const parsed = { rows: result.quantityRows, aligned: result.aligned };
-    rows = parsed.rows.map((row, index) => rows[index].source === "manual" ? { ...rows[index], band: row.band } : row);
+    rows = prepareRows(parsed.rows.map((row, index) => rows[index].source === "manual" ? { ...rows[index], band: row.band } : { ...row, unitPrice: rows[index].unitPrice, amountMode: rows[index].amountMode, amount: rows[index].amountMode === "manual" ? rows[index].amount : "" }));
     $("review").dataset.ocr = JSON.stringify({ width: canvas.width, height: canvas.height, method: "grid-digits" });
     $("review").classList.remove("hidden");
     invalidateReview();
     renderRows();
     scheduleSave();
-    message(parsed.aligned ? `\u8BC6\u522B\u7ED3\u675F\uFF0C\u627E\u5230 ${summary(rows).used.length} \u884C\u6709\u6570\u636E\u836F\u54C1\u3002\u8BF7\u5BF9\u7167\u5C40\u90E8\u539F\u56FE\u6838\u5BF9\u3002` : "\u8868\u683C\u884C\u53F7\u5B9A\u4F4D\u4E0D\u8DB3\uFF0C\u8BF7\u8C03\u6574\u56DB\u89D2\u540E\u91CD\u8BD5\u3002\u4E5F\u53EF\u4EE5\u624B\u52A8\u586B\u5199\u3002", parsed.aligned ? "success" : "error");
+    const suspects = rows.filter((row) => row.source === "candidate").length;
+    message(`\u8BC6\u522B\u5B8C\u6210\uFF0C\u7528\u65F6 ${(result.elapsed / 1e3).toFixed(1)} \u79D2\u3002\u8BFB\u5230 ${summary(rows).used.length} \u884C\u6570\u91CF\uFF0C\u53E6\u6709 ${suspects} \u884C\u53EF\u80FD\u6709\u8BEF\uFF0C\u8BF7\u9010\u884C\u6838\u5BF9\u3002`, "success");
     $("review").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     message(`\u8BC6\u522B\u672A\u5B8C\u6210\u3002${error.message}\u3002\u53EF\u7EE7\u7EED\u624B\u52A8\u586B\u5199\u3002`, "error");
@@ -2809,6 +2912,7 @@ $("recognize").onclick = async () => {
   }
 };
 function statusText(row) {
+  if (row.source === "candidate") return "\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF";
   if (quantityError(row)) return quantityError(row);
   if (row.note) return row.note;
   if (row.confirmed) return row.quantity || row.amount ? "\u5DF2\u6838\u5BF9" : "\u5DF2\u786E\u8BA4\u7A7A\u767D";
@@ -2820,12 +2924,12 @@ function renderSummary() {
   $("total").textContent = formatDecimal(computed.total);
   $("used-count").textContent = computed.used.length;
   $("pending-count").textContent = `${computed.pending} \u884C\u5F85\u6838\u5BF9`;
-  $("top-five").innerHTML = computed.top.map((row) => `<li data-line="${row.line}">${escapeHtml(row.name)} ${escapeHtml(row.spec)}<br>\u6570\u91CF ${escapeHtml(row.quantity)}\uFF0C${decimal(row.amount) === null ? "\u884C\u91D1\u989D\u5F85\u586B\u5199" : `\u884C\u91D1\u989D ${formatDecimal(decimal(row.amount))} \u5143\uFF0C\u5355\u4EF7 ${unitPrice(row.amount, row.quantity)} \u5143`}</li>`).join("") || "<li>\u786E\u8BA4\u6570\u91CF\u540E\u663E\u793A\u6392\u540D\uFF0C\u91D1\u989D\u53EF\u4EE5\u968F\u540E\u586B\u5199\u3002</li>";
+  $("top-five").innerHTML = computed.top.map((row) => `<li data-line="${row.line}">${escapeHtml(row.name)} ${escapeHtml(row.spec)}<br>\u6570\u91CF ${escapeHtml(row.quantity)}\uFF0C${decimal(row.amount) === null ? "\u884C\u91D1\u989D\u5F85\u586B\u5199" : `\u884C\u91D1\u989D ${formatDecimal(decimal(row.amount))} \u5143\uFF0C\u5355\u4EF7 ${escapeHtml(row.amountMode === "auto" ? row.unitPrice : unitPrice(row.amount, row.quantity))} \u5143`}</li>`).join("") || "<li>\u786E\u8BA4\u6570\u91CF\u540E\u663E\u793A\u6392\u540D\uFF0C\u91D1\u989D\u53EF\u4EE5\u968F\u540E\u586B\u5199\u3002</li>";
   $("difference").textContent = `\u836F\u54C1\u884C\u91D1\u989D ${formatDecimal(computed.drugTotal)} \u5143 \uFF0B \u8865\u5145\u91D1\u989D ${formatDecimal(computed.extraTotal)} \u5143 \uFF1D ${formatDecimal(computed.total)} \u5143`;
 }
 function renderRows() {
   const filter = $("filter").value;
-  const visible = rows.filter((row) => filter === "all" || row.forceVisible || (filter === "pending" ? !row.confirmed && (row.note || row.quantity || row.amount) : row.note || row.quantity || row.amount));
+  const visible = rows.filter((row) => row.source !== "candidate" && (filter === "all" || row.forceVisible || (filter === "pending" ? !row.confirmed && (row.note || row.quantity || row.amount) : row.note || row.quantity || row.amount)));
   if (filter !== "all") {
     const ranked = rankedRows(rows).map((row) => row.line);
     visible.sort((a, b) => {
@@ -2849,7 +2953,7 @@ function renderRows() {
     card.className = "drug";
     card.dataset.line = row.line;
     const options = CATALOG.map(([name, spec], index) => `<option value="${index + 1}" ${Number(row.line) === index + 1 ? "selected" : ""}>${index + 1} ${escapeHtml(name)} ${escapeHtml(spec)}</option>`).join("");
-    card.innerHTML = `<div class="drug-head"><div><h3>\u7B2C ${row.line} \u884C ${escapeHtml(row.name)}</h3><p>${escapeHtml(row.spec)}<span class="row-status ${row.confirmed ? "confirmed" : ""}">${escapeHtml(statusText(row))}</span></p></div><button data-action="delete">\u5220\u9664</button></div><label>\u5BF9\u5E94\u836F\u54C1<select aria-label="\u7B2C${row.line}\u884C\u836F\u54C1" data-field="medicine">${options}</select></label><div class="fields" style="margin-top:12px"><label>\u6570\u91CF<input data-field="quantity" aria-label="\u7B2C${row.line}\u884C\u6570\u91CF" inputmode="decimal" value="${escapeHtml(row.quantity)}"></label><label>\u8BE5\u884C\u91D1\u989D\uFF08\u5143\uFF09<input data-field="amount" aria-label="\u7B2C${row.line}\u884C\u91D1\u989D" inputmode="decimal" value="${escapeHtml(row.amount)}"></label></div><p class="row-note"></p><div class="row-actions"><button data-action="rescan" ${!photoCanvas || busy ? "disabled" : ""}>\u91CD\u8BC6\u522B\u8FD9\u4E00\u884C</button><button data-action="confirm">\u786E\u8BA4\u8FD9\u4E00\u884C</button></div>`;
+    card.innerHTML = `<div class="drug-head"><div><h3>\u7B2C ${row.line} \u884C ${escapeHtml(row.name)}</h3><p>${escapeHtml(row.spec)}<span class="row-status ${row.confirmed ? "confirmed" : ""}">${escapeHtml(statusText(row))}</span></p></div><button data-action="delete">\u5220\u9664</button></div><label>\u5BF9\u5E94\u836F\u54C1<select aria-label="\u7B2C${row.line}\u884C\u836F\u54C1" data-field="medicine">${options}</select></label><div class="fields" style="margin-top:12px"><label>\u6570\u91CF<input data-field="quantity" aria-label="\u7B2C${row.line}\u884C\u6570\u91CF" inputmode="decimal" value="${escapeHtml(row.quantity)}"></label><label>\u5E38\u7528\u5355\u4EF7\uFF08\u5143\uFF09<input data-field="unitPrice" aria-label="\u7B2C${row.line}\u884C\u5355\u4EF7" inputmode="decimal" value="${escapeHtml(row.unitPrice || "")}"></label><label class="wide">\u8BE5\u884C\u91D1\u989D\uFF08\u5143\uFF09<input data-field="amount" aria-label="\u7B2C${row.line}\u884C\u91D1\u989D" inputmode="decimal" value="${escapeHtml(row.amount)}"><small class="amount-source">${row.amountMode === "manual" ? "\u5DF2\u624B\u52A8\u4FEE\u6539\uFF0C\u672C\u6B21\u4E0D\u968F\u6570\u91CF\u53D8\u5316" : "\u6309\u6570\u91CF \xD7 \u5355\u4EF7\u81EA\u52A8\u8BA1\u7B97"}</small></label></div><p class="row-note"></p><div class="row-actions"><button data-action="reset-amount" class="secondary">\u6062\u590D\u81EA\u52A8\u8BA1\u7B97</button><button data-action="rescan" ${!photoCanvas || busy ? "disabled" : ""}>\u91CD\u8BC6\u522B\u8FD9\u4E00\u884C</button><button data-action="confirm">\u786E\u8BA4\u8FD9\u4E00\u884C</button></div>`;
     if (photoCanvas) {
       const band = row.band || [Number(row.line) / 26, (Number(row.line) + 1) / 26];
       const crop = cropBand(getTable(), band);
@@ -2865,6 +2969,20 @@ function renderRows() {
     }
     for (const input of card.querySelectorAll("input")) input.oninput = () => {
       row[input.dataset.field] = input.value;
+      if (input.dataset.field === "amount") row.amountMode = "manual";
+      if (input.dataset.field === "unitPrice") {
+        savedPrices[row.line] = input.value;
+        try {
+          localStorage.setItem(priceKey, JSON.stringify(savedPrices));
+        } catch {
+          message("\u5355\u4EF7\u6682\u65F6\u65E0\u6CD5\u957F\u671F\u4FDD\u5B58\uFF0C\u8BF7\u4FDD\u5B58\u8349\u7A3F\u3002", "error");
+        }
+      }
+      if (input.dataset.field !== "amount") {
+        refreshAmount(row);
+        card.querySelector('[data-field="amount"]').value = row.amount;
+      }
+      card.querySelector(".amount-source").textContent = row.amountMode === "manual" ? "\u5DF2\u624B\u52A8\u4FEE\u6539\uFF0C\u672C\u6B21\u4E0D\u968F\u6570\u91CF\u53D8\u5316" : "\u6309\u6570\u91CF \xD7 \u5355\u4EF7\u81EA\u52A8\u8BA1\u7B97";
       if (input.dataset.field === "quantity") {
         row.source = "manual";
         row.confirmed = false;
@@ -2885,15 +3003,16 @@ function renderRows() {
         event.target.value = row.line;
         return;
       }
-      Object.assign(target, { quantity: row.quantity, amount: row.amount, source: "manual", forceVisible: true, confirmed: false, note: "" });
-      Object.assign(row, { quantity: "", amount: "", source: "manual", note: "", confirmed: true, forceVisible: false });
+      Object.assign(target, { quantity: row.quantity, amount: row.amountMode === "manual" ? row.amount : "", amountMode: row.amountMode, source: "manual", forceVisible: true, confirmed: false, note: "" });
+      refreshAmount(target);
+      Object.assign(row, { quantity: "", amount: "", amountMode: "auto", source: "manual", note: "", confirmed: true, forceVisible: false });
       invalidateReview();
       renderRows();
       scheduleSave();
     };
     card.querySelector('[data-action="delete"]').onclick = () => {
       deleted = structuredClone(row);
-      Object.assign(row, { quantity: "", amount: "", source: "manual", confirmed: true, note: "", forceVisible: false });
+      Object.assign(row, { quantity: "", amount: "", amountMode: "auto", source: "manual", confirmed: true, note: "", forceVisible: false });
       $("undo").disabled = false;
       invalidateReview();
       renderRows();
@@ -2909,14 +3028,23 @@ function renderRows() {
       renderRows();
       scheduleSave();
     };
+    card.querySelector('[data-action="reset-amount"]').onclick = () => {
+      row.amountMode = "auto";
+      refreshAmount(row);
+      card.querySelector('[data-field="amount"]').value = row.amount;
+      card.querySelector(".amount-source").textContent = "\u6309\u6570\u91CF \xD7 \u5355\u4EF7\u81EA\u52A8\u8BA1\u7B97";
+      renderSummary();
+      scheduleSave();
+    };
     card.querySelector('[data-action="rescan"]').onclick = async () => {
       setBusy(true);
       try {
         const band = row.band || [Number(row.line) / 26, (Number(row.line) + 1) / 26];
         const crop = cropBand(getTable(), band);
-        const result = await recognizeCanvas(crop, row.line);
+        const result = await runWorker("recognize", crop, row.line);
         const amount = row.amount;
         Object.assign(row, result.quantityRows[0], { amount, band: row.band, confirmed: false, forceVisible: true });
+        refreshAmount(row);
         invalidateReview();
         renderRows();
         scheduleSave();
@@ -2929,7 +3057,58 @@ function renderRows() {
     };
     container.append(card);
   }
+  renderSuspects();
   renderSummary();
+}
+function renderSuspects() {
+  const candidates = rows.filter((row) => row.source === "candidate");
+  $("suspect-section").classList.toggle("hidden", !candidates.length);
+  const container = $("suspects");
+  container.replaceChildren();
+  for (const row of candidates) {
+    const card = document.createElement("article");
+    card.className = "suspect";
+    const options = CATALOG.map((_, index) => `<option value="${index + 1}" ${Number(row.line) === index + 1 ? "selected" : ""}>\u7B2C ${index + 1} \u884C</option>`).join("");
+    card.innerHTML = `<strong>\u7B2C ${row.line} \u884C\u9644\u8FD1\uFF0C\u7591\u4F3C\u201C${escapeHtml(row.candidate || "\u6570\u5B57")}\u201D</strong><div class="fields"><label>\u5BF9\u5E94\u884C\u53F7<select aria-label="\u7591\u4F3C\u7B2C${row.line}\u884C\u5BF9\u5E94\u884C\u53F7">${options}</select></label><label>\u786E\u8BA4\u6570\u91CF<input aria-label="\u7591\u4F3C\u7B2C${row.line}\u884C\u786E\u8BA4\u6570\u91CF" inputmode="numeric" placeholder="\u5BF9\u7167\u539F\u56FE\u586B\u5199"></label></div><div class="actions"><button data-action="accept">\u786E\u8BA4\u6570\u91CF</button><button class="secondary" data-action="blank">\u786E\u8BA4\u7A7A\u767D</button></div>`;
+    if (photoCanvas && row.band) {
+      const height = row.band[1] - row.band[0];
+      const preview = cropBand(getTable(), [Math.max(0, row.band[0] - height * 0.12), Math.min(1, row.band[1] + height * 0.12)]);
+      const img = document.createElement("img");
+      img.className = "row-preview";
+      img.src = preview.toDataURL("image/jpeg", 0.88);
+      img.alt = `\u7B2C${row.line}\u884C\u9644\u8FD1\u539F\u56FE\uFF0C\u70B9\u51FB\u653E\u5927`;
+      img.onclick = () => {
+        $("zoom-image").src = img.src;
+        $("zoom").showModal();
+      };
+      card.insertBefore(img, card.querySelector(".fields"));
+    }
+    card.querySelector('[data-action="accept"]').onclick = () => {
+      const quantity = card.querySelector("input").value.trim();
+      if (decimal(quantity) === null || decimal(quantity) <= 0n) {
+        message("\u8BF7\u586B\u5199\u5927\u4E8E\u96F6\u7684\u6570\u91CF\u3002", "error");
+        return;
+      }
+      const target = rows[Number(card.querySelector("select").value) - 1];
+      if (target !== row && (target.quantity || target.amount)) {
+        message(`\u7B2C ${target.line} \u884C\u5DF2\u6709\u6570\u636E\uFF0C\u8BF7\u5148\u6838\u5BF9\u3002`, "error");
+        return;
+      }
+      if (target !== row) Object.assign(row, { source: "blank", candidate: "", note: "", confirmed: true, forceVisible: false });
+      Object.assign(target, { quantity, source: "manual", candidate: "", note: "", confirmed: true, forceVisible: true });
+      refreshAmount(target);
+      invalidateReview();
+      renderRows();
+      scheduleSave();
+    };
+    card.querySelector('[data-action="blank"]').onclick = () => {
+      Object.assign(row, { quantity: "", amount: "", amountMode: "auto", source: "blank", candidate: "", note: "", confirmed: true, forceVisible: false });
+      invalidateReview();
+      renderRows();
+      scheduleSave();
+    };
+    container.append(card);
+  }
 }
 $("manual").onclick = () => {
   $("review").classList.remove("hidden");
@@ -2962,6 +3141,11 @@ $("undo").onclick = () => {
 };
 $("reviewed").onchange = () => {
   if ($("reviewed").checked) {
+    if (rows.some((row) => row.source === "candidate")) {
+      $("reviewed").checked = false;
+      $("validation").textContent = "\u8BF7\u5148\u5904\u7406\u201C\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF\u201D\u7684\u884C\u3002";
+      return;
+    }
     const invalid = rows.find((row) => quantityError(row));
     if (invalid) {
       $("reviewed").checked = false;
@@ -2989,7 +3173,7 @@ document.addEventListener("visibilitychange", () => {
 $("close-zoom").onclick = () => $("zoom").close();
 $("restore").onclick = async () => {
   if (!draft) return;
-  rows = draft.rows;
+  rows = prepareRows(draft.rows);
   corners = draft.corners || [];
   extras = draft.extras || [];
   if (draft.version < 3) rows.forEach((row) => {
@@ -2998,6 +3182,7 @@ $("restore").onclick = async () => {
   for (const id of ["dept", "start", "end"]) $(id).value = draft[id] || "";
   $("reviewed").checked = Boolean(draft.reviewed);
   if (draft.photo) await setPhoto(draft.photo, false);
+  cornerReady = corners.length === 4;
   active = true;
   $("draft-banner").classList.add("hidden");
   $("review").classList.remove("hidden");
@@ -3027,6 +3212,7 @@ $("download").onclick = async () => {
   try {
     const info = identity($("dept").value, $("start").value, $("end").value);
     if (!summary(rows).used.length) throw new Error("\u8BF7\u5148\u586B\u5199\u81F3\u5C11\u4E00\u884C\u836F\u54C1\u3002");
+    if (rows.some((row) => row.source === "candidate")) throw new Error("\u8BF7\u5148\u5904\u7406\u201C\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF\u201D\u7684\u884C\u3002");
     const invalid = rows.find((row) => rowError(row));
     if (invalid) throw new Error(`\u7B2C ${invalid.line} \u884C${rowError(invalid)}\u3002`);
     if (!$("reviewed").checked) throw new Error("\u8BF7\u5BF9\u7167\u539F\u56FE\u6838\u5BF9\u5168\u90E8\u836F\u54C1\uFF0C\u518D\u52FE\u9009\u6CA1\u6709\u6F0F\u884C\u3002");
@@ -3090,7 +3276,7 @@ $("update").onclick = async () => {
   } else location.reload();
 };
 readDraft().then((value) => {
-  if (!value || ![2, 3].includes(value.version)) return;
+  if (!value || ![2, 3, 4].includes(value.version)) return;
   draft = value;
   $("draft-message").textContent = `\u53D1\u73B0 ${new Date(value.savedAt).toLocaleString("zh-CN")} \u7684\u672C\u673A\u8349\u7A3F`;
   $("draft-banner").classList.remove("hidden");

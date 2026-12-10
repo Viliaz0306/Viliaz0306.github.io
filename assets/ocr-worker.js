@@ -1,7 +1,7 @@
 import {
   __require,
   emptyRows
-} from "./chunk-UCBKYZOI.js";
+} from "./chunk-5TJGE3JI.js";
 
 // node_modules/.pnpm/onnxruntime-web@1.22.0/node_modules/onnxruntime-web/dist/ort.wasm.min.mjs
 var He = Object.defineProperty;
@@ -1614,25 +1614,83 @@ Object.defineProperty(I.versions, "web", { value: $t, enumerable: true });
 
 // src/digits.js
 var model;
-async function getModel() {
+async function cachedBytes(url, progress) {
+  const cache = await caches.open("anesthesia-digit-model-v1");
+  let response = await cache.match(url);
+  if (!response) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9e4);
+    try {
+      response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`${url} \u4E0B\u8F7D\u5931\u8D25\uFF08${response.status}\uFF09`);
+      const total = Number(response.headers.get("content-length")) || 0;
+      const reader = response.body?.getReader();
+      if (!reader) {
+        const bytes2 = new Uint8Array(await response.arrayBuffer());
+        await cache.put(url, new Response(bytes2));
+        return bytes2;
+      }
+      const chunks = [];
+      let size = 0;
+      for (; ; ) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        size += value.length;
+        progress?.({ stage: "download", size, total });
+      }
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      }
+      await cache.put(url, new Response(bytes));
+      return bytes;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  progress?.({ stage: "cache" });
+  return new Uint8Array(await response.arrayBuffer());
+}
+async function loadDigitModel(progress) {
   if (!model) {
     I.wasm.numThreads = 1;
     I.wasm.wasmPaths = "/assets/";
-    model = Ln.create("/assets/models/mnist-12.onnx", { executionProviders: ["wasm"] });
+    model = (async () => {
+      progress?.({ stage: "wasm" });
+      I.wasm.wasmBinary = await cachedBytes("/assets/ort-wasm-simd-threaded.wasm", progress);
+      progress?.({ stage: "model" });
+      const bytes = await cachedBytes("/assets/models/mnist-12.onnx", progress);
+      progress?.({ stage: "initialize" });
+      return Ln.create(bytes, { executionProviders: ["wasm"] });
+    })().catch((error) => {
+      model = null;
+      throw error;
+    });
   }
   return model;
 }
-function segmentDigits(rgba, imageWidth, imageHeight, band) {
-  const step = (band[1] - band[0]) * imageHeight / 0.96;
-  const left = Math.round(imageWidth * 0.855), right = Math.round(imageWidth * 0.985);
-  const top = Math.max(0, Math.round(band[0] * imageHeight - step * 0.2));
-  const bottom = Math.min(imageHeight, Math.round(band[1] * imageHeight + step * 0.13));
+async function verifyDigitModel(progress) {
+  const session = await loadDigitModel(progress);
+  const output = await session.run({ [session.inputNames[0]]: new W("float32", new Float32Array(784), [1, 1, 28, 28]) });
+  if (![...output[session.outputNames[0]].data].every(Number.isFinite)) throw new Error("\u6A21\u578B\u63A8\u7406\u7ED3\u679C\u65E0\u6548");
+  return true;
+}
+function segmentDigits(rgba, imageWidth, imageHeight, band, bounds = null) {
+  const step = (band[1] - band[0]) * imageHeight;
+  const cellLeft = bounds?.left ?? imageWidth * 0.84, cellRight = bounds?.right ?? imageWidth;
+  const inset = Math.max(5, (cellRight - cellLeft) * 0.045);
+  const left = Math.round(cellLeft + inset), right = Math.round(cellRight - inset);
+  const top = Math.max(0, Math.round(band[0] * imageHeight + step * 0.035));
+  const bottom = Math.min(imageHeight, Math.round(band[1] * imageHeight - step * 0.035));
   const width = right - left, height = bottom - top;
   const mask = new Uint8Array(width * height);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const offset = ((top + y) * imageWidth + left + x) * 4;
     const gray = rgba[offset] * 0.299 + rgba[offset + 1] * 0.587 + rgba[offset + 2] * 0.114;
-    mask[y * width + x] = gray < 110 ? 1 : 0;
+    mask[y * width + x] = gray < 115 ? 1 : 0;
   }
   const erase = new Uint8Array(mask.length);
   for (const slope of [-0.06, -0.04, -0.02, 0, 0.02, 0.04, 0.06]) for (let y = 0; y < height; y++) {
@@ -1641,7 +1699,7 @@ function segmentDigits(rgba, imageWidth, imageHeight, band) {
       const yy = Math.round(y + slope * x);
       if (yy >= 0 && yy < height) support += mask[yy * width + x];
     }
-    if (support <= width * 0.75) continue;
+    if (support <= width * 0.6) continue;
     for (let x = 0; x < width; x++) {
       const yy = Math.round(y + slope * x);
       for (let dy = -1; dy <= 1; dy++) if (yy + dy >= 0 && yy + dy < height) erase[(yy + dy) * width + x] = 1;
@@ -1674,7 +1732,7 @@ function segmentDigits(rgba, imageWidth, imageHeight, band) {
       }
     }
     const center = top + (y0 + y1) / 2;
-    if (area > 15 && y1 - y0 > step * 0.3 && center >= band[0] * imageHeight && center <= band[1] * imageHeight) components.push({ x0, x1: x1 + 1, y0, y1: y1 + 1 });
+    if (area > 18 && y1 - y0 > step * 0.25 && center >= band[0] * imageHeight && center <= band[1] * imageHeight) components.push({ x0, x1: x1 + 1, y0, y1: y1 + 1, area, edge: x0 < 3 || x1 > width - 3 || y0 < 3 || y1 > height - 3 });
   }
   components.sort((a, b) => a.x0 - b.x0);
   return { mask, width, height, components };
@@ -1711,10 +1769,10 @@ function normalizeGlyph(segmentation, box, deskew = false) {
   }
   return pixels;
 }
-async function recognizeDigitCell(pixels, width, height, band, session = null) {
-  const segmentation = segmentDigits(pixels, width, height, band);
+async function recognizeDigitCell(pixels, width, height, band, session = null, bounds = null) {
+  const segmentation = segmentDigits(pixels, width, height, band, bounds);
   if (!segmentation.components.length) return { quantity: "", note: "", source: "blank" };
-  const recognizer = session || await getModel();
+  const recognizer = session || await loadDigitModel();
   const components = segmentation.components;
   const boxes = [...components];
   let connected = false;
@@ -1731,71 +1789,102 @@ async function recognizeDigitCell(pixels, width, height, band, session = null) {
     const digit = scores.indexOf(max);
     predictions.push({ digit, confidence: probabilities[digit] / probabilities.reduce((a, b) => a + b, 0) });
   }
-  return {
-    quantity: predictions.map((item) => item.digit).join(""),
-    source: "ocr",
-    note: connected || predictions.some((item) => item.confidence < 0.85) ? "\u624B\u5199\u6570\u91CF\u9700\u8981\u6838\u5BF9" : "",
-    digitConfidence: predictions.map((item) => item.confidence)
-  };
+  const candidate = predictions.map((item) => item.digit).join("");
+  const uncertain = connected || candidate.length > 3 || candidate.startsWith("0") || components.some((item) => item.edge) || predictions.some((item) => item.confidence < 0.82);
+  return uncertain ? { quantity: "", candidate, source: "candidate", note: "\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u5E76\u586B\u5199\u6570\u91CF", digitConfidence: predictions.map((item) => item.confidence) } : { quantity: candidate, source: "ocr", note: "", digitConfidence: predictions.map((item) => item.confidence) };
 }
 
 // src/grid.js
 function medicineBands(pixels, width, height) {
-  const rowHeight = height / 26;
-  const left = Math.round(width * 0.13);
-  const right = Math.round(width * 0.79);
-  const xStep = Math.max(2, Math.round(width / 500));
+  const left = Math.round(width * 0.12), right = Math.round(width * 0.8);
+  const stride = Math.max(2, Math.round(width / 500));
   const scores = new Float32Array(height);
   for (let y = 0; y < height; y++) {
-    let dark = 0, samples = 0;
-    for (let x = left; x < right; x += xStep) {
-      const offset = (y * width + x) * 4;
-      const gray = pixels[offset] * 0.299 + pixels[offset + 1] * 0.587 + pixels[offset + 2] * 0.114;
-      if (gray < 105) dark++;
-      samples++;
+    let dark = 0, count = 0;
+    for (let x = left; x < right; x += stride) {
+      const i = (y * width + x) * 4;
+      dark += pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114 < 115 ? 1 : 0;
+      count++;
     }
-    scores[y] = dark / samples;
+    scores[y] = dark / count;
   }
-  const borders = [0];
-  for (let index = 1; index < 26; index++) {
-    const expected = index * rowHeight;
-    const low = Math.max(Math.ceil(borders.at(-1) + rowHeight * 0.58), Math.round(expected - rowHeight * 0.38));
-    const high = Math.min(height - 1, Math.round(expected + rowHeight * 0.38));
-    let best = Math.round(expected), score = 0;
-    for (let y = low; y <= high; y++) {
-      const value = (scores[y - 1] || 0) + scores[y] + (scores[y + 1] || 0);
-      if (value > score) {
-        score = value;
-        best = y;
-      }
+  const findRule = (low, high) => {
+    let best = { y: Math.round((low + high) / 2), score: 0 };
+    for (let y = Math.max(1, Math.round(low)); y <= Math.min(height - 2, Math.round(high)); y++) {
+      const score = (scores[y - 1] + scores[y] + scores[y + 1]) / 3;
+      if (score > best.score) best = { y, score };
     }
-    borders.push(score >= 1.05 ? best : Math.round(expected));
+    return best;
+  };
+  const heading = findRule(height * 0.018, height * 0.055);
+  const step = (height - heading.y) / 25;
+  const borders = [0, heading.y];
+  let reliable = heading.score >= 0.55 ? 1 : 0;
+  for (let index = 1; index < 25; index++) {
+    const expected = heading.y + index * step;
+    const found = findRule(Math.max(borders.at(-1) + step * 0.65, expected - step * 0.31), expected + step * 0.31);
+    borders.push(found.score >= 0.48 ? found.y : Math.round(expected));
+    if (found.score >= 0.48) reliable++;
   }
   borders.push(height);
-  return Array.from({ length: 25 }, (_, index) => {
-    const top = borders[index + 1], bottom = borders[index + 2];
-    const inset = (bottom - top) * 0.04;
-    return [(top + inset) / height, (bottom - inset) / height];
-  });
+  const aligned = reliable >= 23 && borders.every((value, index) => !index || value > borders[index - 1]);
+  const bands = Array.from({ length: 25 }, (_, index) => [borders[index + 1] / height, borders[index + 2] / height]);
+  return { bands, borders, aligned, reliable };
+}
+function quantityBounds(pixels, width, height) {
+  const score = (x) => {
+    let dark = 0, count = 0;
+    for (let y = Math.round(height * 0.1); y < height * 0.9; y += 4) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const i = (y * width + x + dx) * 4;
+        if (pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114 < 115) {
+          dark++;
+          break;
+        }
+      }
+      count++;
+    }
+    return dark / count;
+  };
+  let best = { x: 0, score: 0 };
+  for (let x = Math.round(width * 0.79); x < width * 0.9; x += 2) {
+    const value = score(x);
+    if (value > best.score) best = { x, score: value };
+  }
+  return best.score >= 0.62 ? { left: best.x, right: width - 1, reliable: true } : { left: Math.round(width * 0.835), right: width - 1, reliable: false };
 }
 
 // src/ocr-worker.js
 self.onmessage = async (event) => {
-  const { id, pixels, width, height, single } = event.data;
+  const { id, action = "recognize", pixels, width, height, single } = event.data;
   try {
+    const started = performance.now();
+    const progress = (detail) => self.postMessage({ type: "progress", id, channel: "model", detail });
+    if (action === "preload" || action === "verify") {
+      if (action === "verify") await verifyDigitModel(progress);
+      else await loadDigitModel(progress);
+      self.postMessage({ type: "result", id, result: { ready: true, verified: action === "verify", elapsed: Math.round(performance.now() - started) } });
+      return;
+    }
     const image = new Uint8ClampedArray(pixels);
     const rows = single ? emptyRows().filter((row) => row.line === String(single)) : emptyRows();
-    const bands = single ? [[0.08, 0.92]] : medicineBands(image, width, height);
-    self.postMessage({ type: "progress", message: "\u6B63\u5728\u626B\u63CF\u836F\u54C1\u8868\u683C\u7684 25 \u884C\u6570\u91CF\u2026" });
+    const grid = single ? { bands: [[0.04, 0.96]], aligned: true } : medicineBands(image, width, height);
+    const bounds = quantityBounds(image, width, height);
+    if (!grid.aligned || !single && !bounds.reliable) {
+      self.postMessage({ type: "result", id, result: { items: [], quantityRows: rows, aligned: false, reason: !grid.aligned ? "\u8868\u683C\u6A2A\u7EBF\u5B9A\u4F4D\u4E0D\u53EF\u9760" : "\u6570\u91CF\u5217\u5B9A\u4F4D\u4E0D\u53EF\u9760" } });
+      return;
+    }
+    const session = await loadDigitModel(progress);
+    self.postMessage({ type: "progress", id, channel: "scan", message: "\u6A21\u578B\u5DF2\u5C31\u7EEA\uFF0C\u5F00\u59CB\u626B\u63CF 25 \u884C\u2026" });
     for (const [index, row] of rows.entries()) {
-      row.band = bands[index];
-      Object.assign(row, await recognizeDigitCell(image, width, height, row.band));
+      row.band = grid.bands[index];
+      Object.assign(row, await recognizeDigitCell(image, width, height, row.band, session, bounds));
       row.amount = "";
       if (!single && (index + 1) % 5 === 0) {
-        self.postMessage({ type: "progress", message: `\u5DF2\u626B\u63CF ${index + 1}/25 \u884C\uFF0C\u8BF7\u7A0D\u5019\u2026` });
+        self.postMessage({ type: "progress", id, channel: "scan", message: `\u5DF2\u626B\u63CF ${index + 1}/25 \u884C\uFF0C\u7528\u65F6 ${Math.round((performance.now() - started) / 1e3)} \u79D2` });
       }
     }
-    self.postMessage({ type: "result", id, result: { items: [], quantityRows: rows, aligned: true } });
+    self.postMessage({ type: "result", id, result: { items: [], quantityRows: rows, aligned: true, elapsed: Math.round(performance.now() - started) } });
   } catch (error) {
     self.postMessage({ type: "error", id, message: error.message || String(error) });
   }

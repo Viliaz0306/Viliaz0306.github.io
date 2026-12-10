@@ -62,9 +62,10 @@ var CATALOG = [
   ["\u76D0\u9178\u827E\u53F8\u6C2F\u80FA\u916E\u6CE8\u5C04\u6DB2", "2ml:50mg"],
   ["\u5BCC\u9A6C\u9178\u5965\u8D5B\u5229\u5B9A\u6CE8\u5C04\u6DB2", "10ml:10mg"]
 ];
+var DEFAULT_PRICES = Object.freeze({ 3: "49.75", 5: "49.75", 9: "4.116", 17: "306.10", 18: "180.06", 19: "86.38", 20: "137.11", 21: "89.90", 22: "25.10", 24: "91.80" });
 function newRow(line) {
   const [name, spec] = CATALOG[line - 1];
-  return { line: String(line), name, spec, quantity: "", amount: "", confirmed: false, note: "", source: "blank" };
+  return { line: String(line), name, spec, quantity: "", unitPrice: DEFAULT_PRICES[line] || "", amount: "", amountMode: "auto", confirmed: false, note: "", source: "blank" };
 }
 function emptyRows() {
   return CATALOG.map((_, index) => newRow(index + 1));
@@ -87,8 +88,16 @@ function unitPrice(amount, quantity) {
   const cents = (decimal(amount) * 100n + decimal(quantity) / 2n) / decimal(quantity);
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
 }
+function calculatedAmount(quantity, price) {
+  const count = decimal(quantity), unit = decimal(price);
+  return count !== null && count > 0n && unit !== null ? formatDecimal(count * unit / SCALE) : "";
+}
+function refreshAmount(row) {
+  if (row.amountMode !== "manual") row.amount = calculatedAmount(row.quantity, row.unitPrice);
+  return row;
+}
 function usedRows(rows) {
-  return rows.filter((row) => row.quantity.trim() || row.amount.trim());
+  return rows.filter((row) => row.source !== "candidate" && (row.quantity.trim() || row.amount.trim()));
 }
 function quantityError(row) {
   if (!row.quantity.trim() && !row.amount.trim() && row.source !== "ocr") return "";
@@ -137,10 +146,12 @@ export {
   __commonJS,
   __toESM,
   CATALOG,
+  DEFAULT_PRICES,
   emptyRows,
   decimal,
   formatDecimal,
   unitPrice,
+  refreshAmount,
   quantityError,
   rankedRows,
   rowError,
