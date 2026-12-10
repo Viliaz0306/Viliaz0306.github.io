@@ -1681,8 +1681,8 @@ async function verifyDigitModel(progress) {
 function segmentDigits(rgba, imageWidth, imageHeight, band, bounds = null) {
   const step = (band[1] - band[0]) * imageHeight;
   const cellLeft = bounds?.left ?? imageWidth * 0.84, cellRight = bounds?.right ?? imageWidth;
-  const inset = Math.max(5, (cellRight - cellLeft) * 0.045);
-  const left = Math.round(cellLeft + inset), right = Math.round(cellRight - inset);
+  const left = Math.round(cellLeft + Math.max(5, (cellRight - cellLeft) * 0.045));
+  const right = Math.round(bounds?.rightReliable ? Math.min(cellRight - Math.max(5, imageWidth * 0.012), imageWidth * 0.985) : imageWidth * 0.985);
   const top = Math.max(0, Math.round(band[0] * imageHeight + step * 0.035));
   const bottom = Math.min(imageHeight, Math.round(band[1] * imageHeight - step * 0.035));
   const width = right - left, height = bottom - top;
@@ -1790,10 +1790,12 @@ async function recognizeDigitCell(pixels, width, height, band, session = null, b
     predictions.push({ digit, confidence: probabilities[digit] / probabilities.reduce((a, b) => a + b, 0) });
   }
   const candidate = predictions.map((item) => item.digit).join("");
+  const finalBox = components.at(-1);
+  const trailingEdgeOne = components.length > 1 && candidate.endsWith("1") && finalBox.x0 >= segmentation.width * 0.88 && finalBox.x1 - finalBox.x0 < segmentation.height * 0.33 && finalBox.y1 - finalBox.y0 > segmentation.height * 0.45;
   const loneStroke = components.length === 1 && !connected && candidate === "1" && (components[0].edge || components[0].area < segmentation.height * 2.2 || components[0].x1 - components[0].x0 < segmentation.height * 0.18 && components[0].y1 - components[0].y0 < segmentation.height * 0.78);
-  const uncertain = connected || candidate.length > 3 || candidate.startsWith("0") || loneStroke || components.some((item) => item.edge) || predictions.some((item) => item.confidence < 0.82);
+  const uncertain = connected || candidate.length > 3 || candidate.startsWith("0") || loneStroke || trailingEdgeOne || components.some((item) => item.edge) || predictions.some((item) => item.confidence < 0.82);
   const possibleBlank = components.every((item) => item.area < 120 && item.y0 < 4) || connected && components[0].y1 - components[0].y0 < segmentation.height * 0.78 || loneStroke;
-  return uncertain ? { quantity: "", candidate, source: "candidate", possibleBlank, note: possibleBlank ? "\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u786E\u8BA4" : "\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u5E76\u586B\u5199\u6570\u91CF", digitConfidence: predictions.map((item) => item.confidence) } : { quantity: candidate, source: "ocr", note: "", digitConfidence: predictions.map((item) => item.confidence) };
+  return uncertain ? { quantity: "", candidate, source: "candidate", possibleBlank, note: possibleBlank ? "\u53EF\u80FD\u4E3A\u7A7A\u767D\u6216\u5212\u75D5\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u786E\u8BA4" : trailingEdgeOne ? "\u672B\u5C3E\u7B14\u8FF9\u63A5\u8FD1\u53F3\u8FB9\u6846\uFF0C\u8BF7\u6838\u5BF9\u6570\u91CF" : "\u53EF\u80FD\u8BC6\u522B\u6709\u8BEF\uFF0C\u8BF7\u67E5\u770B\u539F\u56FE\u5E76\u586B\u5199\u6570\u91CF", digitConfidence: predictions.map((item) => item.confidence) } : { quantity: candidate, source: "ocr", note: "", digitConfidence: predictions.map((item) => item.confidence) };
 }
 
 // src/grid.js
@@ -1838,7 +1840,7 @@ function quantityBounds(pixels, width, height) {
     let dark = 0, count = 0;
     for (let y = Math.round(height * 0.1); y < height * 0.9; y += 4) {
       for (let dx = -1; dx <= 1; dx++) {
-        const i = (y * width + x + dx) * 4;
+        const i = (y * width + Math.max(0, Math.min(width - 1, x + dx))) * 4;
         if (pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114 < 115) {
           dark++;
           break;
@@ -1853,7 +1855,19 @@ function quantityBounds(pixels, width, height) {
     const value = score(x);
     if (value > best.score) best = { x, score: value };
   }
-  return best.score >= 0.62 ? { left: best.x, right: width - 1, reliable: true } : { left: Math.round(width * 0.835), right: width - 1, reliable: false };
+  let rightRule = null;
+  for (let x = Math.round(width * 0.96); x < width - 2; x += 2) {
+    if (score(x) >= 0.62) {
+      rightRule = x;
+      break;
+    }
+  }
+  return {
+    left: best.score >= 0.62 ? best.x : Math.round(width * 0.835),
+    right: rightRule ?? Math.round(width * 0.985),
+    rightReliable: rightRule !== null,
+    reliable: best.score >= 0.62
+  };
 }
 
 // src/ocr-worker.js
